@@ -69,6 +69,26 @@ The second method allows adding data from any kind of stream object derived from
 
 Finally, it is required to close the storage with the *Close()* method. This will save the central directory information too. Alternatively, the *Dispose()* method can be used.
 
+## WinZip AES encryption
+Set a password before adding entries to encrypt them with WinZip AES-256. AES-128 can be selected explicitly. When reading an archive, set the password before extracting an AES-encrypted entry; the entry's encryption type is read from its ZIP metadata.
+
+````csharp
+using (ZipStorer zip = ZipStorer.Create(filename))
+{
+    zip.SetPassword("your password"); // AES-256
+    zip.AddFile(ZipStorer.Compression.Deflate, sourcePath, "file.txt");
+}
+
+using (ZipStorer zip = ZipStorer.Open(filename, FileAccess.Read))
+{
+    zip.SetPassword("your password");
+    ZipFileEntry entry = zip.ReadCentralDir()[0];
+    zip.ExtractFile(entry, destinationPath);
+}
+````
+
+Use `zip.SetPassword("your password", ZipEncryptionType.Aes128)` to create AES-128 entries. Use `zip.SetPassword("your password", ZipEncryptionType.None)` to leave subsequently added entries unencrypted while retaining the password for extracting encrypted entries. Setting the password affects entries added after the call. AES-encrypted entries are authenticated during extraction. Entries using unsupported encryption, including traditional PKZIP/ZipCrypto, are reported as `ZipEncryptionType.Unsupported` and cannot be extracted. `RemoveEntries` cannot preserve such entries.
+
 ## Extracting stored files
 For extracting a file, the zip directory shall be read first, by using the *ReadCentralDir()* method, and then the *ExtractFile()* method, like in the following minimal sample code:
 
