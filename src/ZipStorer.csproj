@@ -14,6 +14,8 @@
         <RepositoryUrl>https://github.com/jaime-olivares/zipstorer</RepositoryUrl>
         <Configuration>Release</Configuration>
         <Optimize>true</Optimize>
+        <IsTrimmable>true</IsTrimmable>
+        <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
 
     <ItemGroup>
