@@ -420,8 +420,11 @@ namespace ZipStorerTest
                 {
                     zip.SetPassword("incorrect password");
                     using (var output = new MemoryStream())
+                    {
                         await Assert.ThrowsExceptionAsync<CryptographicException>(
                             () => zip.ExtractFileAsync(zip.ReadCentralDir()[0], output));
+                        Assert.AreEqual(0, output.Length);
+                    }
                 }
             }
         }
