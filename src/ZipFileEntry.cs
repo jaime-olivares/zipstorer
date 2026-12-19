@@ -39,9 +39,7 @@ namespace System.IO.Compression
         /// <summary>Encryption strength when the entry uses WinZip AES.</summary>
         public ZipEncryptionStrength EncryptionStrength { get; internal set; }
         internal ushort AesVendorVersion { get; set; }
-        internal bool IsAesEncrypted =>
-            this.EncryptionStrength == ZipEncryptionStrength.Aes128 ||
-            this.EncryptionStrength == ZipEncryptionStrength.Aes256;
+        internal bool IsAesEncrypted => this.EncryptionStrength != ZipEncryptionStrength.None;
 
         /// <summary>Overriden method</summary>
         /// <returns>Filename in Zip</returns>

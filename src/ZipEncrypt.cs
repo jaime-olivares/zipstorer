@@ -6,10 +6,12 @@ using System.Security.Cryptography;
 namespace System.IO.Compression
 {
     /// <summary>
-    /// Encryption strength used by WinZip AES.
+    /// Encryption type used for ZIP entries.
     /// </summary>
     public enum ZipEncryptionStrength : byte
     {
+        /// <summary>No encryption.</summary>
+        None = 0,
         /// <summary>AES with a 128-bit key.</summary>
         Aes128 = 1,
         /// <summary>AES with a 256-bit key.</summary>

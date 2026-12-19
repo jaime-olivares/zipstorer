@@ -212,6 +212,32 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
+        public async Task NoEncryptionWithPassword_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("password", ZipEncryptionStrength.None);
+                    using (var input = new MemoryStream(this.loremIpsum))
+                        zip.AddStream(ZipStorer.Compression.Deflate, "plain.txt", input, this.baseDate);
+                }
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    ZipFileEntry entry = zip.ReadCentralDir()[0];
+                    Assert.IsFalse(entry.IsEncrypted);
+                    using (var output = new MemoryStream())
+                    {
+                        Assert.IsTrue(await zip.ExtractFileAsync(entry, output));
+                        CollectionAssert.AreEqual(this.loremIpsum, output.ToArray());
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
         public async Task WinZipAesRejectsIncorrectPassword_Test()
         {
             using (var archive = new MemoryStream())

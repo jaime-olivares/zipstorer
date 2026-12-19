@@ -87,7 +87,7 @@ using (ZipStorer zip = ZipStorer.Open(filename, FileAccess.Read))
 }
 ````
 
-Use `zip.SetPassword("your password", ZipEncryptionStrength.Aes128)` to create AES-128 entries. Setting the password affects entries added after the call. AES-encrypted entries are authenticated during extraction. Traditional PKZIP/ZipCrypto encryption is not supported.
+Use `zip.SetPassword("your password", ZipEncryptionStrength.Aes128)` to create AES-128 entries. Use `zip.SetPassword("your password", ZipEncryptionStrength.None)` to leave subsequently added entries unencrypted while retaining the password for extracting encrypted entries. Setting the password affects entries added after the call. AES-encrypted entries are authenticated during extraction. Traditional PKZIP/ZipCrypto encryption is not supported.
 
 ## Extracting stored files
 For extracting a file, the zip directory shall be read first, by using the *ReadCentralDir()* method, and then the *ExtractFile()* method, like in the following minimal sample code:

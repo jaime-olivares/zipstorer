@@ -75,7 +75,7 @@ namespace System.IO.Compression
         private bool LeaveOpen;
         // Password bytes are retained only while this ZipStorer instance is in use.
         private byte[] PasswordBytes;
-        private ZipEncryptionStrength EncryptionStrength = ZipEncryptionStrength.Aes256;
+        private ZipEncryptionStrength EncryptionStrength = ZipEncryptionStrength.None;
         #endregion
 
         #region Public static methods
@@ -200,12 +200,12 @@ namespace System.IO.Compression
         #region Public methods
         /// <summary>
         /// Sets the password used to encrypt newly added entries and decrypt encrypted entries.
-        /// New entries use WinZip AES-256 by default.
+        /// New entries use WinZip AES-256 by default when a password is provided.
         /// </summary>
         /// <param name="password">Password, or null to disable encryption.</param>
         public void SetPassword(string password)
         {
-            this.SetPassword(password, ZipEncryptionStrength.Aes256);
+            this.SetPassword(password, password == null ? ZipEncryptionStrength.None : ZipEncryptionStrength.Aes256);
         }
 
         /// <summary>
@@ -213,17 +213,19 @@ namespace System.IO.Compression
         /// Encrypted entries are decrypted using the strength recorded in their ZIP metadata.
         /// </summary>
         /// <param name="password">Password, or null to disable encryption.</param>
-        /// <param name="strength">AES-128 or AES-256.</param>
+        /// <param name="strength">No encryption, AES-128, or AES-256.</param>
         public void SetPassword(string password, ZipEncryptionStrength strength)
         {
-            if (strength != ZipEncryptionStrength.Aes128 && strength != ZipEncryptionStrength.Aes256)
+            if (strength != ZipEncryptionStrength.None &&
+                strength != ZipEncryptionStrength.Aes128 &&
+                strength != ZipEncryptionStrength.Aes256)
                 throw new ArgumentOutOfRangeException(nameof(strength));
 
             if (this.PasswordBytes != null)
                 Array.Clear(this.PasswordBytes, 0, this.PasswordBytes.Length);
 
             this.PasswordBytes = password == null ? null : Encoding.UTF8.GetBytes(password);
-            this.EncryptionStrength = strength;
+            this.EncryptionStrength = password == null ? ZipEncryptionStrength.None : strength;
         }
 
         /// <summary>
@@ -282,7 +284,7 @@ namespace System.IO.Compression
                 AccessTime = modTime
             };
 
-            if (this.PasswordBytes != null)
+            if (this.EncryptionStrength != ZipEncryptionStrength.None)
             {
                 zfe.IsEncrypted = true;
                 zfe.EncryptionStrength = this.EncryptionStrength;
@@ -954,7 +956,7 @@ namespace System.IO.Compression
         // Copies all the source file into the zip storage
         private async Task<Compression> storeAsync(ZipFileEntry zfe, Stream source)
         {
-            bool encrypt = this.PasswordBytes != null;
+            bool encrypt = this.EncryptionStrength != ZipEncryptionStrength.None;
             if (source.CanSeek && source.Length == 0 && !encrypt)
             {
                 zfe.FileSize = 0;
