@@ -300,7 +300,7 @@ namespace System.IO.Compression
         /// <param name="modTime">Modification time of the data to store</param>
         /// <param name="comment">Comment for stored file</param>
         /// <param name="cancellationToken">Token to cancel the operation</param>
-        /// <remarks>Closes <paramref name="source"/> after writing. Not safe for concurrent calls on the same instance.</remarks>
+        /// <remarks>Closes <paramref name="source"/> after writing. Seekable sources are read from their current position through the length captured when the call starts, so later appends are excluded. Not safe for concurrent calls on the same instance.</remarks>
         public async Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -308,17 +308,27 @@ namespace System.IO.Compression
             if (Access == FileAccess.Read)
                 throw new InvalidOperationException("Writing is not allowed");
 
+            long sourceLength = -1;
+            if (source.CanSeek)
+            {
+                sourceLength = source.Length - source.Position;
+                if (sourceLength < 0)
+                    throw new InvalidDataException("The input stream position is beyond its length.");
+            }
+
             // Prepare the fileinfo
             ZipFileEntry zfe = new ZipFileEntry()
             {
                 Method = method,
                 EncodeUTF8 = this.EncodeUTF8,
                 FilenameInZip = normalizedFilename(filenameInZip),
-                FileSize = !source.CanSeek || ForceDeflating ? 0 : source.Length,
+                FileSize = sourceLength < 0 || ForceDeflating ? 0 : sourceLength,
                 Comment = comment ?? string.Empty,
                 Crc32 = 0,  // to be updated later
                 HeaderOffset = this.ZipFileStream.Position,  // offset within file of the start of this local record
-                LocalHeaderNeedsZip64Reservation = !source.CanSeek || (ForceDeflating && source.Length != 0),
+                LocalHeaderNeedsZip64Reservation = sourceLength < 0 ||
+                    (ForceDeflating && sourceLength != 0) ||
+                    (this.EncryptionType != ZipEncryptionType.None && sourceLength >= uint.MaxValue - 28),
                 CreationTime = modTime,
                 ModifyTime = modTime,
                 AccessTime = modTime
@@ -333,8 +343,11 @@ namespace System.IO.Compression
             this.writeLocalHeader(zfe);
             zfe.FileOffset = this.ZipFileStream.Position;
 
-            // Write file to zip (store)
-            await storeAsync(zfe, source, cancellationToken).ConfigureAwait(false);
+            // Read only the seekable stream length captured above so concurrent appends cannot exceed reserved header sizes.
+            await this.storeAsync(zfe, source, sourceLength, cancellationToken).ConfigureAwait(false);
+
+            if (!zfe.LocalHeaderUsesZip64 && zfe.IsZip64ExtNeeded(1))
+                throw new InvalidDataException("The entry sizes exceed the local header's reserved ZIP64 size fields.");
 
             source.Close();
             this.updateCrcAndSizes(zfe);
@@ -1199,6 +1212,7 @@ namespace System.IO.Compression
             }
 
             long entries = Files.Count + ExistingFiles;
+            // All-ones values are reserved sentinels, so values at the boundary require ZIP64 too.
             bool zip64Entries = entries >= ushort.MaxValue;
             bool zip64Size = size >= uint.MaxValue;
             bool zip64Offset = offset >= uint.MaxValue;
@@ -1240,12 +1254,12 @@ namespace System.IO.Compression
         }
 
         // Copies all the source file into the zip storage
-        private async Task<Compression> storeAsync(ZipFileEntry zfe, Stream source, CancellationToken cancellationToken)
+        private async Task<Compression> storeAsync(ZipFileEntry zfe, Stream source, long sourceLength, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             bool encrypt = this.EncryptionType != ZipEncryptionType.None;
-            if (source.CanSeek && source.Length == 0 && !encrypt)
+            if (sourceLength == 0 && !encrypt)
             {
                 zfe.FileSize = 0;
                 zfe.CompressedSize = 0;
@@ -1256,7 +1270,7 @@ namespace System.IO.Compression
 
             byte[] buffer = new byte[16384];
             int bytesRead;
-            ulong totalRead = 0;
+            long totalRead = 0;
             Stream outStream;
 
             long posStart = this.ZipFileStream.Position;
@@ -1275,17 +1289,23 @@ namespace System.IO.Compression
 
             try
             {
-                do
+                while (sourceLength < 0 || totalRead < sourceLength)
                 {
-                    bytesRead = await source.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
+                    int count = sourceLength < 0 ? buffer.Length : (int)Math.Min(buffer.Length, sourceLength - totalRead);
+                    bytesRead = await source.ReadAsync(buffer, 0, count, cancellationToken).ConfigureAwait(false);
+                    if (bytesRead == 0)
+                    {
+                        if (sourceLength >= 0 && totalRead < sourceLength)
+                            throw new EndOfStreamException("The input stream ended before its captured length.");
+                        break;
+                    }
 
-                    if (bytesRead > 0)
-                        await outStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
+                    await outStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
 
                     zfe.Crc32 = ZipCrc32.UpdateCRC(zfe.Crc32, buffer, bytesRead);
 
-                    totalRead += (uint)bytesRead;
-                } while (bytesRead > 0);
+                    totalRead += bytesRead;
+                }
 
                 await outStream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -1310,7 +1330,7 @@ namespace System.IO.Compression
                 this.ZipFileStream.SetLength(posStart);
                 source.Position = sourceStart;
 
-                return await this.storeAsync(zfe, source, cancellationToken).ConfigureAwait(false);
+                return await this.storeAsync(zfe, source, sourceLength, cancellationToken).ConfigureAwait(false);
             }
 
             return zfe.Method;
