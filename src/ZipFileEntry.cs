@@ -73,6 +73,8 @@ namespace System.IO.Compression
             return zip64;
         }
 
+        internal bool LocalHeaderUsesZip64 { get; set; }
+
         public byte[] CreateExtraInfo(bool localHeader)
         {
             if (this.EncryptionType == ZipEncryptionType.Unsupported)
@@ -93,13 +95,19 @@ namespace System.IO.Compression
             {
                 BitConverter.GetBytes((ushort)0x0001).CopyTo(buffer, 0); // ZIP64 Information
                 BitConverter.GetBytes((ushort)(offset - 4)).CopyTo(buffer, 2); // Length
-                BitConverter.GetBytes(zip64FileSize ? this.FileSize : zip64CompSize ? this.CompressedSize : this.HeaderOffset).CopyTo(buffer, 4);
-                
-                if (zip64CompSize || zip64Offset) 
-                    BitConverter.GetBytes(zip64CompSize ? this.CompressedSize : this.HeaderOffset).CopyTo(buffer, 12);
-                
-                if (zip64Offset) 
-                    BitConverter.GetBytes(this.HeaderOffset).CopyTo(buffer, 20);
+                int fieldOffset = 4;
+                if (zip64FileSize)
+                {
+                    BitConverter.GetBytes(this.FileSize).CopyTo(buffer, fieldOffset);
+                    fieldOffset += 8;
+                }
+                if (zip64CompSize)
+                {
+                    BitConverter.GetBytes(this.CompressedSize).CopyTo(buffer, fieldOffset);
+                    fieldOffset += 8;
+                }
+                if (zip64Offset)
+                    BitConverter.GetBytes(this.HeaderOffset).CopyTo(buffer, fieldOffset);
             }
 
             BitConverter.GetBytes((ushort)0x000A).CopyTo(buffer, offset); // NTFS FileTime
@@ -140,17 +148,21 @@ namespace System.IO.Compression
                 if (extraId == 0x0001) // ZIP64 Information
                 {
                     int fieldOffset = 0;
-                    while (fieldOffset + 8 <= Math.Min(length, 24))
+                    bool readFileSize = this.FileSize == 0xFFFFFFFF;
+                    bool readCompressedSize = this.CompressedSize == 0xFFFFFFFF;
+                    bool readHeaderOffset = this.HeaderOffset == 0xFFFFFFFF;
+                    if (readFileSize && fieldOffset + 8 <= length)
                     {
-                        var data = BitConverter.ToInt64(buffer, pos + 4 + fieldOffset);
-                        if (this.FileSize == 0xFFFFFFFF)
-                            this.FileSize = data;
-                        else if (this.CompressedSize == 0xFFFFFFFF)
-                            this.CompressedSize = data;
-                        else if (this.HeaderOffset == 0xFFFFFFFF)
-                            this.HeaderOffset = data;
+                        this.FileSize = BitConverter.ToInt64(buffer, pos + 4 + fieldOffset);
                         fieldOffset += 8;
                     }
+                    if (readCompressedSize && fieldOffset + 8 <= length)
+                    {
+                        this.CompressedSize = BitConverter.ToInt64(buffer, pos + 4 + fieldOffset);
+                        fieldOffset += 8;
+                    }
+                    if (readHeaderOffset && fieldOffset + 8 <= length)
+                        this.HeaderOffset = BitConverter.ToInt64(buffer, pos + 4 + fieldOffset);
                 }
 
                 if (extraId == 0x9901) // WinZip AES
