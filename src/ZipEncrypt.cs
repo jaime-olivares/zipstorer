@@ -265,12 +265,16 @@ namespace System.IO.Compression
         [SuppressMessage("Security", "CA5379:Use Stronger Hash Algorithms When Hashing Data", Justification = "The WinZip AES key derivation format specifies PBKDF2-HMAC-SHA1 with 1000 iterations.")]
         private static byte[] DeriveKeys(byte[] password, byte[] salt, int keyLength)
         {
+#if NET8_0_OR_GREATER
+            return Rfc2898DeriveBytes.Pbkdf2(password, salt, 1000, HashAlgorithmName.SHA1, keyLength * 2 + PasswordVerifierLength);
+#else
 #if NETSTANDARD2_0
             using (var derive = new Rfc2898DeriveBytes(password, salt, 1000))
 #else
             using (var derive = new Rfc2898DeriveBytes(password, salt, 1000, HashAlgorithmName.SHA1))
 #endif
                 return derive.GetBytes(keyLength * 2 + PasswordVerifierLength);
+#endif
         }
 
         private static int GetKeyLength(ZipEncryptionType type)

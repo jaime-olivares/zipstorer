@@ -875,9 +875,9 @@ namespace System.IO.Compression
             byte[] buffer = new byte[2];
 
             this.ZipFileStream.Seek(headerOffset + 26, SeekOrigin.Begin);
-            this.ZipFileStream.Read(buffer, 0, 2);
+            readExactly(this.ZipFileStream, buffer);
             ushort filenameSize = BitConverter.ToUInt16(buffer, 0);
-            this.ZipFileStream.Read(buffer, 0, 2);
+            readExactly(this.ZipFileStream, buffer);
             ushort extraSize = BitConverter.ToUInt16(buffer, 0);
 
             return 30 + filenameSize + extraSize + headerOffset;
@@ -894,6 +894,18 @@ namespace System.IO.Compression
             ushort extraSize = BitConverter.ToUInt16(buffer, 0);
 
             return 30 + filenameSize + extraSize + headerOffset;
+        }
+
+        private static void readExactly(Stream stream, byte[] buffer)
+        {
+            int bytesRead = 0;
+            while (bytesRead < buffer.Length)
+            {
+                int count = stream.Read(buffer, bytesRead, buffer.Length - bytesRead);
+                if (count == 0)
+                    throw new EndOfStreamException("Unexpected end of ZIP data.");
+                bytesRead += count;
+            }
         }
 
         private static async Task readExactlyAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
@@ -1186,7 +1198,7 @@ namespace System.IO.Compression
 
             bool zip64Sizes = false;
             var buffer = new byte[4];
-            this.ZipFileStream.Read(buffer, 0, 4);
+            readExactly(this.ZipFileStream, buffer);
             var fileNameLength = BitConverter.ToUInt16(buffer, 0);
             var extraFieldLength = BitConverter.ToUInt16(buffer, 2);
 
@@ -1194,7 +1206,7 @@ namespace System.IO.Compression
             {
                 this.ZipFileStream.Seek(fileNameLength, SeekOrigin.Current);
                 var extraFieldsBuffer = new byte[extraFieldLength];
-                this.ZipFileStream.Read(extraFieldsBuffer, 0, extraFieldLength);
+                readExactly(this.ZipFileStream, extraFieldsBuffer);
 
                 int pos = 0;
                 while (pos < extraFieldsBuffer.Length - 4)
@@ -1297,7 +1309,7 @@ namespace System.IO.Compression
                         this.ExistingFiles = entries;
                         this.CentralDirImage = new byte[centralSize];
                         this.ZipFileStream.Seek(centralDirOffset, SeekOrigin.Begin);
-                        this.ZipFileStream.Read(this.CentralDirImage, 0, (int)centralSize);
+                        readExactly(this.ZipFileStream, this.CentralDirImage);
 
                         // Leave the pointer at the begining of central dir, to append new files
                         this.ZipFileStream.Seek(centralDirOffset, SeekOrigin.Begin);

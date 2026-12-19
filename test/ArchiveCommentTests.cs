@@ -150,6 +150,76 @@ namespace ZipStorerTest
             }
         }
 
+        [TestMethod]
+        public void ReadsAndWritesArchiveWithPartialStreamReads()
+        {
+            using (var stream = new ShortReadStream())
+            {
+                using (var zip = ZipStorer.Create(stream, leaveOpen: true))
+                {
+                    zip.SetPassword("password");
+                    using (var data = new MemoryStream(new byte[] { 1, 2, 3 }))
+                        zip.AddStream(ZipStorer.Compression.Deflate, "file", data, Date);
+                }
+
+                byte[] archive = stream.ToArray();
+                int nameLength = BitConverter.ToUInt16(archive, 26);
+                int extraLength = BitConverter.ToUInt16(archive, 28);
+                var localEntry = new ZipFileEntry();
+                localEntry.ReadExtraInfo(archive, 30 + nameLength, extraLength);
+                Assert.AreEqual(ZipStorer.Compression.Store, localEntry.Method);
+
+                using (var zip = ZipStorer.Open(stream, FileAccess.Read, true))
+                {
+                    zip.SetPassword("password");
+                    var entries = zip.ReadCentralDir();
+                    Assert.AreEqual(1, entries.Count);
+                    Assert.IsTrue(zip.ExtractFile(entries[0], out byte[] data));
+                    CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, data);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void RejectsIncompleteDirectoryAndLocalHeaderReads()
+        {
+            using (var stream = new ShortReadStream())
+            {
+                using (var zip = ZipStorer.Create(stream, leaveOpen: true))
+                    AddEntry(zip, "file");
+
+                using (var zip = ZipStorer.Open(stream, FileAccess.Read, true))
+                {
+                    stream.ReadLimit = 29;
+                    Assert.ThrowsException<EndOfStreamException>(() => zip.ReadCentralDir());
+                    stream.ReadLimit = long.MaxValue;
+                }
+
+                stream.Position = stream.Length - 22 + 12;
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
+                {
+                    writer.Write(23u);
+                    writer.Write((uint)(stream.Length - 22));
+                }
+                Assert.ThrowsException<InvalidDataException>(() => ZipStorer.Open(stream, FileAccess.Read, true));
+            }
+        }
+
+        private sealed class ShortReadStream : MemoryStream
+        {
+            public long ReadLimit { get; set; } = long.MaxValue;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                return base.Read(buffer, offset, (int)Math.Min(Math.Min(count, 1), Math.Max(0, ReadLimit - Position)));
+            }
+
+            public override int Read(Span<byte> buffer)
+            {
+                return base.Read(buffer.Slice(0, (int)Math.Min(Math.Min(buffer.Length, 1), Math.Max(0, ReadLimit - Position))));
+            }
+        }
+
         private static void AssertCommentBytes(string path, byte[] expected)
         {
             byte[] bytes = File.ReadAllBytes(path);
