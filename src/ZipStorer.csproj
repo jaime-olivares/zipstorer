@@ -1,4 +1,4 @@
-c﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <Description>A Pure C# class to handle Zip files</Description>
         <Authors>Jaime Olivares</Authors>
