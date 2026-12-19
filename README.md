@@ -24,6 +24,16 @@ ZipStorer has the following advantages:
 * Trimming and Native AOT compatibility
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
+## ZIP64 compatibility tests
+
+The Windows ZIP64 workflow creates an entry larger than 4 GiB and an archive
+with more than 65,535 entries, and extracts them using the Windows built-in
+`tar.exe`. This tests the command-line extractor, not File Explorer's compressed
+folder handler. To run these disk- and time-intensive tests locally on Windows,
+set `ZIPSTORER_NATIVE_ZIP64_TEST=1` and run
+`dotnet test test/ZipStorerTest.csproj --filter "TestCategory=WindowsZip64"`.
+Allow at least 5 GiB of free space for the extracted file.
+
 ## Using the code
 The ZipStorer class is the unique one needed to create the zip file. It contains a nested structure *(ZipFileEntry)* for collecting each directory entry. The class has been declared inside the System.IO.Compression namespace. 
 
