@@ -12,6 +12,7 @@ ZipStorer is a minimalistic cross-platform .net class to create Zip files and st
 
 - Since version 4.1, as part of a major reorganization of the source code, `ZipFileEntry` is no longer a nested class inside `ZipStorer`.
 Therefore, you should not prefix it with `ZipStorer.` anymore.
+- Version 5 implement major improvements: AES encryption, AOT-support, improved Zip64 support
 
 ## Advantages and usage
 ZipStorer has the following advantages:
