@@ -237,6 +237,113 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
+        public async Task UnsupportedEncryptionCanBeListedButNotExtracted_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                long centralOffset;
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    using (var input = new MemoryStream(this.loremIpsum))
+                        zip.AddStream(ZipStorer.Compression.Store, "legacy.txt", input, this.baseDate);
+                    centralOffset = archive.Position;
+                }
+
+                archive.Position = centralOffset + 8;
+                int flags = archive.ReadByte();
+                archive.Position = centralOffset + 8;
+                archive.WriteByte((byte)(flags | 1));
+                archive.Position = 0;
+
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    ZipFileEntry entry = zip.ReadCentralDir()[0];
+                    Assert.AreEqual(ZipEncryptionType.Unsupported, entry.EncryptionType);
+                    Assert.ThrowsException<ArgumentOutOfRangeException>(
+                        () => zip.SetPassword("password", ZipEncryptionType.Unsupported));
+                    using (var output = new MemoryStream())
+                    {
+                        await Assert.ThrowsExceptionAsync<NotSupportedException>(() => zip.ExtractFileAsync(entry, output));
+                        Assert.AreEqual(0, output.Length);
+                    }
+
+                    string destination = Path.GetTempFileName();
+                    try
+                    {
+                        File.WriteAllText(destination, "existing");
+                        Assert.ThrowsException<NotSupportedException>(() => zip.ExtractFile(entry, destination));
+                        Assert.AreEqual("existing", File.ReadAllText(destination));
+                    }
+                    finally
+                    {
+                        File.Delete(destination);
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public void UnsupportedAesMetadata_Test()
+        {
+            foreach (byte[] aesInfo in new[]
+            {
+                new byte[] { 1, 0x99, 7, 0, 2, 0, (byte)'A', (byte)'E', 2, 0, 0 },
+                new byte[] { 1, 0x99, 7, 0, 3, 0, (byte)'A', (byte)'E', 1, 0, 0 }
+            })
+            {
+                var entry = new ZipFileEntry();
+                entry.ReadExtraInfo(aesInfo, 0, aesInfo.Length);
+                Assert.AreEqual(ZipEncryptionType.Unsupported, entry.EncryptionType);
+                Assert.ThrowsException<NotSupportedException>(() => entry.CreateExtraInfo(false));
+            }
+        }
+
+        [TestMethod]
+        public void RemoveEntriesRejectsPreservingUnsupportedEncryption_Test()
+        {
+            string path = Path.GetTempFileName();
+            try
+            {
+                long centralOffset;
+                using (ZipStorer zip = ZipStorer.Create(path))
+                {
+                    using (var input = new MemoryStream(this.loremIpsum))
+                        zip.AddStream(ZipStorer.Compression.Store, "legacy.txt", input, this.baseDate);
+                }
+
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite))
+                {
+                    // This archive has one entry, so its central directory follows its data.
+                    using (ZipStorer zip = ZipStorer.Open(file, FileAccess.Read, leaveOpen: true))
+                    {
+                        ZipFileEntry entry = zip.ReadCentralDir()[0];
+                        centralOffset = entry.FileOffset + entry.CompressedSize;
+                    }
+                    file.Position = centralOffset + 8;
+                    int flags = file.ReadByte();
+                    file.Position = centralOffset + 8;
+                    file.WriteByte((byte)(flags | 1));
+                }
+
+                ZipStorer opened = ZipStorer.Open(path, FileAccess.ReadWrite);
+                try
+                {
+                    Assert.AreEqual(ZipEncryptionType.Unsupported, opened.ReadCentralDir()[0].EncryptionType);
+                    Assert.ThrowsException<NotSupportedException>(
+                        () => ZipStorer.RemoveEntries(ref opened, new System.Collections.Generic.List<ZipFileEntry>()));
+                }
+                finally
+                {
+                    opened.Dispose();
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [TestMethod]
         public async Task WinZipAesRejectsIncorrectPassword_Test()
         {
             using (var archive = new MemoryStream())

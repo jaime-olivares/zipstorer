@@ -403,7 +403,8 @@ namespace System.IO.Compression
                 if (signature != CentralDirHeaderSignature)
                     break;
 
-                bool encodeUTF8 = (BitConverter.ToUInt16(CentralDirImage, pointer + 8) & 0x0800) != 0;
+                ushort flags = BitConverter.ToUInt16(CentralDirImage, pointer + 8);
+                bool encodeUTF8 = (flags & 0x0800) != 0;
                 ushort method = BitConverter.ToUInt16(CentralDirImage, pointer + 10);
                 uint modifyTime = BitConverter.ToUInt32(CentralDirImage, pointer + 12);
                 uint crc32 = BitConverter.ToUInt32(CentralDirImage, pointer + 16);
@@ -419,7 +420,7 @@ namespace System.IO.Compression
                 EncodeUTF8 |= encodeUTF8;
                 Encoding encoder = encodeUTF8 ? Encoding.UTF8 : DefaultEncoding;
 
-                bool isEncrypted = (BitConverter.ToUInt16(CentralDirImage, pointer + 8) & 1) != 0;
+                bool isEncrypted = (flags & 0x41) != 0;
                 ZipFileEntry zfe = new ZipFileEntry()
                 {
                     Method = (Compression)method,
@@ -448,8 +449,8 @@ namespace System.IO.Compression
                         zfe.FileOffset = this.getFileOffset(zfe.HeaderOffset);
                 }
 
-                if (isEncrypted && zfe.EncryptionType == ZipEncryptionType.None)
-                    throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
+                if (isEncrypted && ((flags & 0x40) != 0 || zfe.EncryptionType == ZipEncryptionType.None || method != 99))
+                    zfe.EncryptionType = ZipEncryptionType.Unsupported;
                 if (!isEncrypted && zfe.EncryptionType != ZipEncryptionType.None)
                     throw new InvalidDataException("WinZip AES entry is missing the encryption flag.");
 
@@ -471,6 +472,9 @@ namespace System.IO.Compression
         /// <remarks>Unique compression methods are Store and Deflate</remarks>
         public bool ExtractFile(ZipFileEntry zfe, string filename)
         {
+            if (zfe.EncryptionType == ZipEncryptionType.Unsupported)
+                throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
+
             // Make sure the parent directory exist
             string path = Path.GetDirectoryName(filename);
 
@@ -518,6 +522,9 @@ namespace System.IO.Compression
         {
             if (!stream.CanWrite)
                 throw new InvalidOperationException("Stream cannot be written");
+
+            if (zfe.EncryptionType == ZipEncryptionType.Unsupported)
+                throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
 
             // check signature
             byte[] signature = new byte[4];
@@ -651,6 +658,10 @@ namespace System.IO.Compression
         {
             if (!(zip.ZipFileStream is FileStream))
                 throw new InvalidOperationException("RemoveEntries is allowed just over streams of type FileStream");
+
+            foreach (ZipFileEntry entry in zip.CentralDirectoryFiles)
+                if (entry.EncryptionType == ZipEncryptionType.Unsupported && !zfes.Contains(entry))
+                    throw new NotSupportedException("Cannot preserve entries with unsupported encryption while removing entries.");
 
             // Just remove affected entries from the newly added files list
             zip.Files.RemoveAll(x => zfes.Contains(x));

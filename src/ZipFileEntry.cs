@@ -75,6 +75,9 @@ namespace System.IO.Compression
 
         public byte[] CreateExtraInfo(bool localHeader)
         {
+            if (this.EncryptionType == ZipEncryptionType.Unsupported)
+                throw new NotSupportedException("Cannot write an entry with unsupported encryption.");
+
             var zip64FileSize = this.FileSize >= 0xFFFFFFFF || localHeader && this.FileSize == 0;
             var zip64CompSize = this.CompressedSize >= 0xFFFFFFFF || localHeader && (this.FileSize == 0 || this.FileSize >= 0xFFFFFFFF);
             var zip64Offset = !localHeader && this.HeaderOffset >= 0xFFFFFFFF;
@@ -157,12 +160,9 @@ namespace System.IO.Compression
                     ushort vendorVersion = BitConverter.ToUInt16(buffer, pos + 4);
                     byte encryptionType = buffer[pos + 8];
                     ushort compressionMethod = BitConverter.ToUInt16(buffer, pos + 9);
-                    if (vendorVersion != 1 && vendorVersion != 2)
-                        throw new InvalidDataException("Unsupported WinZip AES vendor version.");
-                    if (encryptionType != (byte)ZipEncryptionType.Aes128 && encryptionType != (byte)ZipEncryptionType.Aes256)
-                        throw new InvalidDataException("Unsupported WinZip AES encryption type.");
-
-                    this.EncryptionType = (ZipEncryptionType)encryptionType;
+                    this.EncryptionType = (vendorVersion == 1 || vendorVersion == 2) &&
+                        (encryptionType == (byte)ZipEncryptionType.Aes128 || encryptionType == (byte)ZipEncryptionType.Aes256)
+                        ? (ZipEncryptionType)encryptionType : ZipEncryptionType.Unsupported;
                     this.AesVendorVersion = vendorVersion;
                     this.Method = (ZipStorer.Compression)compressionMethod;
                 }

@@ -15,7 +15,9 @@ namespace System.IO.Compression
         /// <summary>AES with a 128-bit key.</summary>
         Aes128 = 1,
         /// <summary>AES with a 256-bit key.</summary>
-        Aes256 = 3
+        Aes256 = 3,
+        /// <summary>An encrypted entry whose encryption is not supported.</summary>
+        Unsupported = 255
     }
 
     internal sealed class ZipEncrypt : Stream
