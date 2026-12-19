@@ -21,6 +21,7 @@ ZipStorer has the following advantages:
 * Support for Zip64 (file sizes > 4GB) 
 * Support for UTF8 and CP 437 Encodings
 * WinZip AES encryption (128 and 256)
+* Trimming and Native AOT compatibility
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
 ## Using the code
@@ -146,7 +147,10 @@ The current release of ZipStorer supports both files and streams for creating an
 
     // Async methods
     public async Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment)
+    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, CancellationToken cancellationToken)
     public async Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream);
+    public Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream, CancellationToken cancellationToken)
+    public Task<List<ZipFileEntry>> ReadCentralDirAsync(CancellationToken cancellationToken);
 ````
 
 The *leaveOpen* argument will prevent the stream to be closed after completing the generation of the zip package.
