@@ -99,7 +99,7 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
-        public async Task PlainArchiveCrcMismatchIsNotValidatedDuringExtraction()
+        public async Task PlainArchiveCrcMismatchIsRejectedDuringExtraction()
         {
             byte[] data = { 11, 12, 13, 14 };
             using (var archive = new MemoryStream())
@@ -125,9 +125,90 @@ namespace ZipStorerTest
                 {
                     ZipFileEntry corruptedEntry = zip.ReadCentralDir()[0];
                     Assert.AreNotEqual(entry.Crc32, corruptedEntry.Crc32);
-                    Assert.IsTrue(await zip.ExtractFileAsync(corruptedEntry, output));
-                    CollectionAssert.AreEqual(data, output.ToArray());
+                    await Assert.ThrowsExceptionAsync<InvalidDataException>(
+                        () => zip.ExtractFileAsync(corruptedEntry, output));
                 }
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesExtractionReadsArchivePayloadOnlyOnce()
+        {
+            byte[] data = { 21, 22, 23, 24, 25, 26 };
+            byte[] archiveBytes;
+            using (var archive = new MemoryStream())
+            {
+                using (var zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("single-pass password");
+                    using (var input = new MemoryStream(data))
+                        zip.AddStream(ZipStorer.Compression.Store, "encrypted.bin", input, Date);
+                }
+                archiveBytes = archive.ToArray();
+            }
+
+            using (var archive = new CountingReadStream(archiveBytes))
+            using (var zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+            using (var output = new MemoryStream())
+            {
+                zip.SetPassword("single-pass password");
+                ZipFileEntry entry = zip.ReadCentralDir()[0];
+                archive.ResetReadCount();
+
+                Assert.IsTrue(await zip.ExtractFileAsync(entry, output));
+                Assert.AreEqual(entry.CompressedSize + 4, archive.BytesRead);
+                CollectionAssert.AreEqual(data, output.ToArray());
+            }
+        }
+
+        [TestMethod]
+        public void RemoveEntriesPropagatesTruncatedEntryFailures()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "zipstorer-corrupt-" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                using (var zip = ZipStorer.Create(path))
+                using (var input = new MemoryStream(new byte[] { 31, 32, 33 }))
+                    zip.AddStream(ZipStorer.Compression.Store, "entry.bin", input, Date);
+
+                long centralDirectoryOffset;
+                using (var zip = ZipStorer.Open(path, FileAccess.Read))
+                {
+                    ZipFileEntry entry = zip.ReadCentralDir()[0];
+                    centralDirectoryOffset = entry.FileOffset + entry.CompressedSize;
+                }
+
+                using (var archive = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    archive.Position = centralDirectoryOffset + 20;
+                    byte[] oversizedCompressedSize = BitConverter.GetBytes(uint.MaxValue);
+                    archive.Write(oversizedCompressedSize, 0, oversizedCompressedSize.Length);
+                }
+
+                ZipStorer opened = ZipStorer.Open(path, FileAccess.ReadWrite);
+                try
+                {
+                    opened.ReadCentralDir();
+                    bool propagated = false;
+                    try
+                    {
+                        ZipStorer.RemoveEntries(ref opened, new System.Collections.Generic.List<ZipFileEntry>());
+                    }
+                    catch (EndOfStreamException)
+                    {
+                        propagated = true;
+                    }
+                    Assert.IsTrue(propagated, "A truncated entry should surface as an I/O failure, not return false.");
+                }
+                finally
+                {
+                    opened.Dispose();
+                }
+            }
+            finally
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
             }
         }
 
@@ -200,6 +281,27 @@ namespace ZipStorerTest
             {
                 await Task.Delay(10, cancellationToken).ConfigureAwait(false);
                 this.Flush();
+            }
+        }
+
+        private sealed class CountingReadStream : MemoryStream
+        {
+            public CountingReadStream(byte[] data) : base(data) { }
+
+            public long BytesRead { get; private set; }
+            public void ResetReadCount() => this.BytesRead = 0;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int bytesRead = base.Read(buffer, offset, count);
+                this.BytesRead += bytesRead;
+                return bytesRead;
+            }
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Task.FromResult(this.Read(buffer, offset, count));
             }
         }
     }

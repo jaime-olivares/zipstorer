@@ -653,33 +653,35 @@ namespace System.IO.Compression
             if (zfe.FileOffset == 0)
                 zfe.FileOffset = await this.getFileOffsetAsync(zfe.HeaderOffset, cancellationToken).ConfigureAwait(false);
 
+            bool isEncrypted = zfe.EncryptionType != ZipEncryptionType.None;
+            if (isEncrypted && this.PasswordBytes == null)
+                throw new InvalidOperationException("Set a password before extracting an encrypted entry.");
+
             ZipEncrypt decryptStream = null;
-            if (zfe.EncryptionType != ZipEncryptionType.None)
-            {
-                if (this.PasswordBytes == null)
-                    throw new InvalidOperationException("Set a password before extracting an encrypted entry.");
-
-                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
-                using (ZipEncrypt verifier = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize))
-                {
-                    byte[] verificationBuffer = new byte[65535];
-                    while (await verifier.ReadAsync(verificationBuffer, 0, verificationBuffer.Length, cancellationToken).ConfigureAwait(false) > 0) { }
-                }
-
-                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
-                decryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize);
-            }
-
-            // Buffered copy
-            byte[] buffer = new byte[65535];
-            Stream inputStream = (Stream)decryptStream ?? this.ZipFileStream;
-            if (decryptStream == null)
-                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
-            long bytesPending = zfe.FileSize;
-            uint crc32 = 0 ^ 0xffffffff;
-
+            FileStream verifiedOutput = null;
             try
             {
+                Stream inputStream;
+                Stream outputStream = stream;
+                if (isEncrypted)
+                {
+                    // Stage decrypted data so failed password/MAC/CRC checks never write partial output.
+                    verifiedOutput = createTemporaryStream();
+                    this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
+                    decryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize);
+                    inputStream = decryptStream;
+                    outputStream = verifiedOutput;
+                }
+                else
+                {
+                    this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
+                    inputStream = this.ZipFileStream;
+                }
+
+                // Buffered copy
+                byte[] buffer = new byte[65535];
+                long bytesPending = zfe.FileSize;
+                uint crc32 = 0 ^ 0xffffffff;
                 if (zfe.Method == Compression.Store)
                 {
                     while (bytesPending > 0)
@@ -687,9 +689,8 @@ namespace System.IO.Compression
                         int bytesRead = await inputStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length), cancellationToken).ConfigureAwait(false);
                         if (bytesRead == 0)
                             throw new EndOfStreamException("Unexpected end of ZIP entry.");
-                        await stream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
-                        if (zfe.EncryptionType != ZipEncryptionType.None)
-                            crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
+                        await outputStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
+                        crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
                         bytesPending -= bytesRead;
                     }
                 }
@@ -702,9 +703,8 @@ namespace System.IO.Compression
                             int bytesRead = await inStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length), cancellationToken).ConfigureAwait(false);
                             if (bytesRead == 0)
                                 throw new InvalidDataException("Unexpected end of compressed ZIP entry.");
-                            await stream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
-                            if (zfe.EncryptionType != ZipEncryptionType.None)
-                                crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
+                            await outputStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
+                            crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
                             bytesPending -= bytesRead;
                         }
                     }
@@ -720,6 +720,17 @@ namespace System.IO.Compression
                     if (zfe.AesVendorVersion == 1 && (crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
                         throw new InvalidDataException("WinZip AES CRC check failed.");
                 }
+                else if ((crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
+                {
+                    throw new InvalidDataException("ZIP entry CRC check failed.");
+                }
+
+                if (verifiedOutput != null)
+                {
+                    await verifiedOutput.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    verifiedOutput.Position = 0;
+                    await verifiedOutput.CopyToAsync(stream, buffer.Length, cancellationToken).ConfigureAwait(false);
+                }
 
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
                 return true;
@@ -728,6 +739,8 @@ namespace System.IO.Compression
             {
                 if (decryptStream != null)
                     decryptStream.Dispose();
+                if (verifiedOutput != null)
+                    verifiedOutput.Dispose();
             }
         }
 
@@ -760,7 +773,8 @@ namespace System.IO.Compression
         /// </summary>
         /// <param name="zip">Reference to the current Zip object</param>
         /// <param name="zfes">List of Entries to remove from storage</param>
-        /// <returns>True if success, false if not</returns>
+        /// <returns>True if the archive was successfully rewritten.</returns>
+        /// <exception cref="IOException">The archive is corrupt or an I/O operation fails.</exception>
         /// <remarks>This method only works for storage of type FileStream</remarks>
         public static bool RemoveEntries(ref ZipStorer zip, List<ZipFileEntry> zfes)
         {
@@ -782,79 +796,77 @@ namespace System.IO.Compression
 
             try
             {
-                var tempZip = Create(tempZipName, zip.Comment);
-                tempZip.EncodeUTF8 = zip.EncodeUTF8;
-                tempZip.CommentBytes = zip.CommentBytes;
-
-                var br = new BinaryReader(zip.ZipFileStream);
-                long offset = 0;
-
-                for (int listIndex = 0; listIndex <= 1; listIndex++)
+                using (var tempZip = Create(tempZipName, zip.Comment))
                 {
-                    var list = listIndex == 0 ? zip.CentralDirectoryFiles : zip.Files;
+                    tempZip.EncodeUTF8 = zip.EncodeUTF8;
+                    tempZip.CommentBytes = zip.CommentBytes;
 
-                    for (int index = 0; index < list.Count; index++)
+                    using (var br = new BinaryReader(zip.ZipFileStream, Encoding.UTF8, true))
                     {
-                        var zfe = list[index];
-
-                        if (zfe.FileOffset == 0)
-                            zfe.FileOffset = zip.getFileOffset(zfe.HeaderOffset);
-
-                        if (!zfes.Contains(zfe))
+                        long offset = 0;
+                        for (int listIndex = 0; listIndex <= 1; listIndex++)
                         {
-                            // Copy local header and consider filename and extra field lengths
-                            zip.ZipFileStream.Position = zfe.HeaderOffset;
-                            var bytes = br.ReadBytes(26);
-                            zfe.LocalHeaderUsesZip64 = BitConverter.ToUInt32(bytes, 18) == uint.MaxValue ||
-                                BitConverter.ToUInt32(bytes, 22) == uint.MaxValue;
-                            tempZip.ZipFileStream.Write(bytes, 0, bytes.Length);
-                            var filenameLength = br.ReadInt16();
-                            var extraFieldLength = br.ReadInt16();
-                            tempZip.ZipFileStream.Write(BitConverter.GetBytes((ushort)filenameLength), 0, 2);
-                            tempZip.ZipFileStream.Write(BitConverter.GetBytes((ushort)extraFieldLength), 0, 2);
-                            bytes = br.ReadBytes(filenameLength + extraFieldLength);
-                            tempZip.ZipFileStream.Write(bytes, 0, bytes.Length);
+                            var list = listIndex == 0 ? zip.CentralDirectoryFiles : zip.Files;
 
-                            // Buffered copy
-                            byte[] buffer = new byte[65535];
-                            long bytesPending = zfe.CompressedSize;
-
-                            while (bytesPending > 0)
+                            for (int index = 0; index < list.Count; index++)
                             {
-                                int bytesRead = zip.ZipFileStream.Read(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
-                                tempZip.ZipFileStream.Write(buffer, 0, bytesRead);
+                                var zfe = list[index];
 
-                                bytesPending -= bytesRead;
+                                if (zfe.FileOffset == 0)
+                                    zfe.FileOffset = zip.getFileOffset(zfe.HeaderOffset);
+
+                                if (!zfes.Contains(zfe))
+                                {
+                                    // Copy local header and consider filename and extra field lengths.
+                                    zip.ZipFileStream.Position = zfe.HeaderOffset;
+                                    var bytes = readBytesExactly(br, 26);
+                                    zfe.LocalHeaderUsesZip64 = BitConverter.ToUInt32(bytes, 18) == uint.MaxValue ||
+                                        BitConverter.ToUInt32(bytes, 22) == uint.MaxValue;
+                                    tempZip.ZipFileStream.Write(bytes, 0, bytes.Length);
+                                    ushort filenameLength = br.ReadUInt16();
+                                    ushort extraFieldLength = br.ReadUInt16();
+                                    tempZip.ZipFileStream.Write(BitConverter.GetBytes(filenameLength), 0, 2);
+                                    tempZip.ZipFileStream.Write(BitConverter.GetBytes(extraFieldLength), 0, 2);
+                                    bytes = readBytesExactly(br, filenameLength + extraFieldLength);
+                                    tempZip.ZipFileStream.Write(bytes, 0, bytes.Length);
+
+                                    // Buffered copy
+                                    byte[] buffer = new byte[65535];
+                                    long bytesPending = zfe.CompressedSize;
+
+                                    while (bytesPending > 0)
+                                    {
+                                        int bytesRead = zip.ZipFileStream.Read(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
+                                        if (bytesRead == 0)
+                                            throw new EndOfStreamException("Unexpected end of ZIP entry while removing entries.");
+                                        tempZip.ZipFileStream.Write(buffer, 0, bytesRead);
+                                        bytesPending -= bytesRead;
+                                    }
+
+                                    tempZip.ZipFileStream.Flush();
+
+                                    // Adjust offsets
+                                    zfe.HeaderOffset += offset;
+                                    zfe.FileOffset += offset;
+
+                                    // Add to new files list
+                                    tempZip.Files.Add(zfe);
+                                }
+                                else
+                                {
+                                    // offset correction
+                                    offset -= (zfe.FileOffset - zfe.HeaderOffset) + zfe.CompressedSize;
+                                }
                             }
-
-                            tempZip.ZipFileStream.Flush();
-
-                            // Adjust offsets
-                            zfe.HeaderOffset += offset;
-                            zfe.FileOffset += offset;
-
-                            // Add to new files list
-                            tempZip.Files.Add(zfe);
-                        }
-                        else
-                        {
-                            // offset correction
-                            offset -= (zfe.FileOffset - zfe.HeaderOffset) + zfe.CompressedSize;
                         }
                     }
                 }
 
                 zip.Close();
-                tempZip.Close();
-
                 File.Delete(zip.FileName);
                 File.Move(tempZipName, zip.FileName);
 
                 zip = Open(zip.FileName, zip.Access);
-            }
-            catch
-            {
-                return false;
             }
             finally
             {
@@ -905,6 +917,12 @@ namespace System.IO.Compression
             return 30 + filenameSize + extraSize + headerOffset;
         }
 
+        private static FileStream createTemporaryStream()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zipstorer.tmp");
+            return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65535, FileOptions.DeleteOnClose);
+        }
+
         private async Task<long> getFileOffsetAsync(long headerOffset, CancellationToken cancellationToken)
         {
             byte[] buffer = new byte[2];
@@ -928,6 +946,14 @@ namespace System.IO.Compression
                     throw new EndOfStreamException("Unexpected end of ZIP data.");
                 bytesRead += count;
             }
+        }
+
+        private static byte[] readBytesExactly(BinaryReader reader, int count)
+        {
+            byte[] buffer = reader.ReadBytes(count);
+            if (buffer.Length != count)
+                throw new EndOfStreamException("Unexpected end of ZIP data.");
+            return buffer;
         }
 
         private static async Task readExactlyAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
