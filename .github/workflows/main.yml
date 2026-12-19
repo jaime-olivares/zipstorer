@@ -73,5 +73,8 @@ jobs:
       - name: Authenticate with NuGet
         uses: NuGet/login@v1
         id: nuget-login
+        with:
+          # Set NUGET_USER to the NuGet account configured for trusted publishing.
+          user: ${{ vars.NUGET_USER }}
       - name: Publish NuGet package
         run: dotnet nuget push **/*.nupkg --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json
