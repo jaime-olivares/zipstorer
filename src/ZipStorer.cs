@@ -966,6 +966,11 @@ namespace System.IO.Compression
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
                 this.inner.ReadAsync(buffer, offset, count, cancellationToken);
 
+#if NET8_0_OR_GREATER
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                this.inner.ReadAsync(buffer, cancellationToken);
+#endif
+
             public override long Seek(long offset, SeekOrigin origin) => this.inner.Seek(offset, origin);
 
             public override void SetLength(long value)
@@ -986,6 +991,15 @@ namespace System.IO.Compression
                 this.spillToFileIfNeeded(this.Position + count);
                 return this.inner.WriteAsync(buffer, offset, count, cancellationToken);
             }
+
+#if NET8_0_OR_GREATER
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                this.spillToFileIfNeeded(this.Position + buffer.Length);
+                return this.inner.WriteAsync(buffer, cancellationToken);
+            }
+#endif
 
             protected override void Dispose(bool disposing)
             {
