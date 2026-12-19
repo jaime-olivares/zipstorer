@@ -6,7 +6,7 @@ A Pure C# class for storing files in Zip format
 ![github](https://img.shields.io/github/stars/jaime-olivares/ZipStorer?style=flat&color=yellow)
 ![build](https://github.com/jaime-olivares/ZipStorer/actions/workflows/main.yml/badge.svg?branch=master)
 
-ZipStorer is a minimalistic cross-platform .net class to create Zip files and store/retrieve files to/from it, by using the Deflate algorithm. No other compression methods supported.
+ZipStorer is a minimalistic cross-platform .NET library to create ZIP files and store/retrieve files to/from them. It supports Deflate compression and uncompressed Store entries; no other compression methods are supported.
 
 ## :warning: Breaking changes
 
@@ -26,20 +26,20 @@ ZipStorer has the following advantages:
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
 ## Using the code
-The ZipStorer class is the unique one needed to create the zip file. It contains a nested structure *(ZipFileEntry)* for collecting each directory entry. The class has been declared inside the System.IO.Compression namespace. 
+The `ZipStorer` class provides the operations needed to create, read, and update a ZIP archive. Each directory entry is represented by the top-level `ZipFileEntry` class (not a nested type). Both classes are in the `System.IO.Compression` namespace.
 
 There is no default constructor. There are two ways to construct a new ZipStorer instance, depending on specific needs: use either the *Create()* or the *Open()* static method. To create a new Zip file, use the *Create()* method like this:
 
 ````csharp
 ZipStorer zip = ZipStorer.Create(filename, comment);  // file-oriented version
-ZipStorer zip = ZipStorer.Create(stream, comment);  // stream-oriented version
+ZipStorer zip = ZipStorer.Create(stream, comment, leaveOpen: true);  // stream-oriented version
 ````
 
-It is required to specify the full path for the new zip file, or pass a valid stream, and optionally add a comment. For opening an existing zip file for appending, the *Open()* method is required, like the following:
+It is required to specify the full path for the new zip file, or pass a valid stream, and optionally add a comment. Use *Open()* to read an existing archive or open it for appending, like the following:
 
 ````csharp
 ZipStorer zip = ZipStorer.Open(filename, fileaccess);  // file-oriented version
-ZipStorer zip = ZipStorer.Open(stream, fileaccess);  // stream-oriented version
+ZipStorer zip = ZipStorer.Open(stream, fileaccess, leaveOpen: true);  // stream-oriented version
 ````
 
 The read-only `zip.Comment` property contains the archive comment. ZIP does not
@@ -59,16 +59,16 @@ using (ZipStorer zip = ZipStorer.Create(filename, comment))
 }   // automatic close operation here
 ````
 
-For adding files into an opened zip storage, there are two available methods:
+For adding files to an archive, use `AddFile` for a file on disk or `AddStream` for an existing stream:
 
 ````csharp
-public void AddFile(ZipStorer.Compress method, string pathname, string filenameInZip, string comment);
-public void AddStream(ZipStorer.Compress method, string filenameInZip, Stream source, DateTime modTime, string comment);
+ZipFileEntry AddFile(ZipStorer.Compression method, string pathname, string filenameInZip, string comment = null);
+ZipFileEntry AddStream(ZipStorer.Compression method, string filenameInZip, Stream source, DateTime modTime, string comment = null);
 ````
     
 The first method allows adding an existing file to the storage. The first argument receives the compression method; it can be *Store* or *Deflate* enum values. The second argument admits the physical path name, the third one allows to change the path or file name to be stored in the Zip, and the last argument inserts a comment in the storage. Notice that the folder path in the *pathname* argument is not saved in the Zip file. Use the *filenameInZip* argument instead to specify the folder path and filename. It can be expressed with both slashes or backslashes.
 
-The second method allows adding data from any kind of stream object derived from the *System.IO.Stream class*. Internally, the first method opens a *FileStream* and calls the second method.
+`AddStream` accepts any readable `System.IO.Stream`. `AddFile` opens the source file and delegates to `AddStream`. The source stream is closed after `AddStream` completes.
 
 Finally, it is required to close the storage with the *Close()* method. This will save the central directory information too. Alternatively, the *Dispose()* method can be used.
 
@@ -130,31 +130,33 @@ ZipStorer.RemoveEntries(ref zip, removeList);
 ````
 
 ## File and stream usage
-The current release of ZipStorer supports both files and streams for creating and opening a zip storage. Several methods are overloaded for this dual support. The advantage of file-oriented methods is simplicity, since those methods will open or create files internally. On the other hand, stream-oriented methods are more flexible by allowing to manage zip storages in streams different than files. File-oriented methods will invoke internally to equivalent stream-oriented methods. Notice that not all streams will apply, because the library requires the streams to be randomly accessed (CanSeek = true). The RemoveEntries method will work only if the zip storage is a file.
+The current release of ZipStorer supports both files and streams for creating and opening a zip storage. File-oriented methods are simpler because they open or create files internally. Stream-oriented methods allow ZIP archives to be managed in other seekable streams. The archive stream must support random access (`CanSeek = true`); `RemoveEntries` works only with archives backed by a `FileStream`.
 
 ````csharp
     // File-oriented methods:
-    public static ZipStorer Create(string filename, string comment);
+    public static ZipStorer Create(string filename, string comment = null);
     public static ZipStorer Open(string filename, FileAccess access);
-    public ZipFileEntry AddFile(Compression method, string pathname, string filenameInZip, string comment);
+    public ZipFileEntry AddFile(Compression method, string pathname, string filenameInZip, string comment = null);
     public bool ExtractFile(ZipFileEntry zfe, string filename);
-    public static bool RemoveEntries(ref ZipStorer zip, List<zipfileentry> zfes);
+    public static bool RemoveEntries(ref ZipStorer zip, List<ZipFileEntry> zfes);
 
     // Stream-oriented methods:
-    public static ZipStorer Create(Stream stream, string comment, bool leaveOpen);
-    public static ZipStorer Open(Stream stream, FileAccess access, bool leaveOpen);
-    public ZipFileEntry AddStream(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment);
+    public static ZipStorer Create(Stream stream, string comment = null, bool leaveOpen = false);
+    public static ZipStorer Open(Stream stream, FileAccess access, bool leaveOpen = false);
+    public ZipFileEntry AddStream(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment = null);
     public bool ExtractFile(ZipFileEntry zfe, Stream stream);
 
     // Async methods
-    public async Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment)
-    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, CancellationToken cancellationToken)
-    public async Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream);
-    public Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream, CancellationToken cancellationToken)
+    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment = null);
+    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, CancellationToken cancellationToken);
+    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment, CancellationToken cancellationToken);
+    public Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream);
+    public Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream, CancellationToken cancellationToken);
     public Task<List<ZipFileEntry>> ReadCentralDirAsync(CancellationToken cancellationToken);
+    public Task<List<ZipFileEntry>> ReadCentralDirAsync(bool skipFileOffsetCalculation = false, CancellationToken cancellationToken = default);
 ````
 
-The *leaveOpen* argument will prevent the stream to be closed after completing the generation of the zip package.
+For stream-based `Create` and `Open`, `leaveOpen: true` keeps the supplied stream open when the `ZipStorer` is closed or disposed. The default is `false`.
 
 ## Filename encoding
 Traditionally, the ZIP format supported DOS encoding system (a.k.a. IBM Code Page 437) for filenames in header records, which is a serious limitation for using non-occidental and even some occidental characters. Since 2007, the ZIP format specification was improved to support Unicode's UTF-8 encoding system.
