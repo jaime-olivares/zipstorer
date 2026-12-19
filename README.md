@@ -146,7 +146,10 @@ The current release of ZipStorer supports both files and streams for creating an
 
     // Async methods
     public async Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, string comment)
+    public Task<ZipFileEntry> AddStreamAsync(Compression method, string filenameInZip, Stream source, DateTime modTime, CancellationToken cancellationToken)
     public async Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream);
+    public Task<bool> ExtractFileAsync(ZipFileEntry zfe, Stream stream, CancellationToken cancellationToken)
+    public Task<List<ZipFileEntry>> ReadCentralDirAsync(CancellationToken cancellationToken);
 ````
 
 The *leaveOpen* argument will prevent the stream to be closed after completing the generation of the zip package.

@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -61,6 +62,65 @@ namespace ZipStorerTest
             {
                 var dir = zip.ReadCentralDir();
                 Assert.AreEqual(dir.Count, 10);
+            }
+        }
+
+        [TestMethod]
+        public async Task AsyncMethodsWithCancellationToken_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                using (var input = new MemoryStream(this.loremIpsum))
+                    await zip.AddStreamAsync(ZipStorer.Compression.Deflate, "async.txt", input, this.baseDate, CancellationToken.None);
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    var entries = await zip.ReadCentralDirAsync(CancellationToken.None);
+                    using (var output = new MemoryStream())
+                    {
+                        Assert.IsTrue(await zip.ExtractFileAsync(entries[0], output, CancellationToken.None));
+                        CollectionAssert.AreEqual(this.loremIpsum, output.ToArray());
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task AsyncMethodsRespectCancellationToken_Test()
+        {
+            using (var cancellationSource = new CancellationTokenSource())
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                using (var input = new MemoryStream(this.loremIpsum))
+                {
+                    cancellationSource.Cancel();
+                    await Assert.ThrowsExceptionAsync<OperationCanceledException>(
+                        () => zip.AddStreamAsync(ZipStorer.Compression.Store, "cancelled.txt", input, this.baseDate, cancellationSource.Token));
+                    Assert.AreEqual(0, archive.Position);
+                }
+            }
+
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                using (var input = new MemoryStream(this.loremIpsum))
+                    await zip.AddStreamAsync(ZipStorer.Compression.Store, "entry.txt", input, this.baseDate, CancellationToken.None);
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                using (var cancellationSource = new CancellationTokenSource())
+                using (var output = new MemoryStream())
+                {
+                    cancellationSource.Cancel();
+                    await Assert.ThrowsExceptionAsync<OperationCanceledException>(
+                        () => zip.ExtractFileAsync(zip.ReadCentralDir()[0], output, cancellationSource.Token));
+                    Assert.AreEqual(0, output.Length);
+                    await Assert.ThrowsExceptionAsync<OperationCanceledException>(
+                        () => zip.ReadCentralDirAsync(cancellationSource.Token));
+                }
             }
         }
 
