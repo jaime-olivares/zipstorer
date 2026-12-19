@@ -39,6 +39,13 @@ ZipStorer zip = ZipStorer.Open(filename, fileaccess);  // file-oriented version
 ZipStorer zip = ZipStorer.Open(stream, fileaccess);  // stream-oriented version
 ````
 
+The read-only `zip.Comment` property contains the archive comment. ZIP does not
+identify the comment's encoding. Set `zip.EncodeUTF8` before reading the
+property: `true` selects UTF-8 and `false` selects CP 437. On opening an archive,
+the existing entry flags may set `EncodeUTF8` to true; they do not establish the
+archive comment's encoding. Existing comment bytes are preserved when entries
+are appended or removed.
+
 Where *fileaccess* should be of type *System.IO.FileAccess* enumeration type. Also, as now ZipStorer is derived from *IDisposable* interface, the using keyword can be used to ensure proper disposing of the storage resource:
 
 ````csharp
