@@ -35,10 +35,7 @@ namespace System.IO.Compression
         public bool EncodeUTF8 { get; set; } = false;
         /// <summary>Force deflate algotithm even if it inflates the stored file. Off by default.</summary>
         public bool ForceDeflating { get; set; } = false;
-        /// <summary>
-        /// The archive comment. Existing comments are decoded using UTF-8 when
-        /// <see cref="EncodeUTF8"/> is true, or CP 437 otherwise.
-        /// </summary>
+        /// <summary>The archive comment. Existing comments are decoded using UTF-8 when <see cref="EncodeUTF8"/> is true, or CP 437 otherwise.</summary>
         public string Comment
         {
             get => CommentBytes == null
