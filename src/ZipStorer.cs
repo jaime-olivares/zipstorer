@@ -35,6 +35,18 @@ namespace System.IO.Compression
         public bool EncodeUTF8 { get; set; } = false;
         /// <summary>Force deflate algotithm even if it inflates the stored file. Off by default.</summary>
         public bool ForceDeflating { get; set; } = false;
+        /// <summary>The archive comment. Existing comments are decoded using UTF-8 when <see cref="EncodeUTF8"/> is true, or CP 437 otherwise.</summary>
+        public string Comment
+        {
+            get => CommentBytes == null
+                ? CommentValue
+                : (EncodeUTF8 ? Encoding.UTF8 : DefaultEncoding).GetString(CommentBytes);
+            private set
+            {
+                CommentValue = value;
+                CommentBytes = null;
+            }
+        }
         #endregion
 
         #region Private fields
@@ -46,8 +58,9 @@ namespace System.IO.Compression
         private string FileName;
         // Stream object of storage file
         private Stream ZipFileStream;
-        // General comment
-        private string Comment = string.Empty;
+        // General comment, as text for new archives or original bytes for opened archives
+        private string CommentValue = string.Empty;
+        private byte[] CommentBytes;
         // Central dir image
         private byte[] CentralDirImage = null;
         // Existing files in zip
@@ -558,6 +571,7 @@ namespace System.IO.Compression
             {
                 var tempZip = Create(tempZipName, zip.Comment);
                 tempZip.EncodeUTF8 = zip.EncodeUTF8;
+                tempZip.CommentBytes = zip.CommentBytes;
 
                 var br = new BinaryReader(zip.ZipFileStream);
                 long offset = 0;
@@ -838,7 +852,7 @@ namespace System.IO.Compression
             this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)1), 0, 4); // total number of disks 
 
             Encoding encoder = this.EncodeUTF8 ? Encoding.UTF8 : DefaultEncoding;
-            byte[] encodedComment = encoder.GetBytes(this.Comment);
+            byte[] encodedComment = this.CommentBytes ?? encoder.GetBytes(this.Comment);
 
             this.ZipFileStream.Write(new byte[] { 80, 75, 5, 6, 0, 0, 0, 0 }, 0, 8);
             this.ZipFileStream.Write(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, 0, 12);
@@ -982,18 +996,17 @@ namespace System.IO.Compression
                 return false;
             }
 
-            var end = this.ZipFileStream.Seek(-17, SeekOrigin.End); // Will start seeking from -22
-
             try
             {
-                do
+                long firstPosition = Math.Max(0, this.ZipFileStream.Length - 22 - ushort.MaxValue);
+                for (long position = this.ZipFileStream.Length - 22; position >= firstPosition; position--)
                 {
-                    this.ZipFileStream.Seek(-5, SeekOrigin.Current);
+                    this.ZipFileStream.Position = position;
                     UInt32 sig = br.ReadUInt32();
 
                     if (sig == EndOfCentralDirSignature) // It is central dir
                     {
-                        long dirPosition = ZipFileStream.Position - 4;
+                        long dirPosition = position;
 
                         this.ZipFileStream.Seek(6, SeekOrigin.Current);
 
@@ -1003,6 +1016,11 @@ namespace System.IO.Compression
                         UInt16 commentSize = br.ReadUInt16();
 
                         var commentPosition = ZipFileStream.Position;
+
+                        // The comment must end at the end of the file. A signature
+                        // inside the comment may otherwise look like an end record.
+                        if (commentPosition + commentSize != this.ZipFileStream.Length)
+                            continue;
 
                         if (centralDirOffset == 0xffffffff) // It is a Zip64 file
                         {
@@ -1029,8 +1047,9 @@ namespace System.IO.Compression
                             centralDirOffset = br.ReadInt64();
                         }
 
-                        // check if comment field is the very last data in file
-                        if (commentPosition + commentSize != this.ZipFileStream.Length)
+                        this.ZipFileStream.Position = commentPosition;
+                        this.CommentBytes = br.ReadBytes(commentSize);
+                        if (this.CommentBytes.Length != commentSize)
                             return false;
 
                         // Copy entire central directory to a memory buffer
@@ -1043,7 +1062,7 @@ namespace System.IO.Compression
                         this.ZipFileStream.Seek(centralDirOffset, SeekOrigin.Begin);
                         return true;
                     }
-                } while (this.ZipFileStream.Position > end - 65535);
+                }
             }
             catch { }
 
