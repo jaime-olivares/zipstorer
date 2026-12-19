@@ -34,12 +34,9 @@ namespace System.IO.Compression
         public string Comment { get; set; }
         /// <summary>True if UTF8 encoding for filename and comments, false if default (CP 437)</summary>
         public bool EncodeUTF8 { get; set; }
-        /// <summary>True if the file contents are encrypted.</summary>
-        public bool IsEncrypted { get; internal set; }
-        /// <summary>Encryption strength when the entry uses WinZip AES.</summary>
-        public ZipEncryptionStrength EncryptionStrength { get; internal set; }
+        /// <summary>Encryption type used for the file contents.</summary>
+        public ZipEncryptionType EncryptionType { get; internal set; }
         internal ushort AesVendorVersion { get; set; }
-        internal bool IsAesEncrypted => this.EncryptionStrength != ZipEncryptionStrength.None;
 
         /// <summary>Overriden method</summary>
         /// <returns>Filename in Zip</returns>
@@ -86,7 +83,7 @@ namespace System.IO.Compression
             if (offset != 0) 
                 offset += 4;
 
-            byte[] aesInfo = this.IsAesEncrypted ? CreateAesExtraInfo() : Array.Empty<byte>();
+            byte[] aesInfo = this.EncryptionType != ZipEncryptionType.None ? CreateAesExtraInfo() : Array.Empty<byte>();
             byte[] buffer = new byte[offset + 36 + aesInfo.Length];
 
             if (offset > 0)
@@ -158,15 +155,14 @@ namespace System.IO.Compression
                     if (length != 7 || buffer[pos + 6] != (byte)'A' || buffer[pos + 7] != (byte)'E')
                         throw new InvalidDataException("Invalid WinZip AES extra field.");
                     ushort vendorVersion = BitConverter.ToUInt16(buffer, pos + 4);
-                    byte strength = buffer[pos + 8];
+                    byte encryptionType = buffer[pos + 8];
                     ushort compressionMethod = BitConverter.ToUInt16(buffer, pos + 9);
                     if (vendorVersion != 1 && vendorVersion != 2)
                         throw new InvalidDataException("Unsupported WinZip AES vendor version.");
-                    if (strength != (byte)ZipEncryptionStrength.Aes128 && strength != (byte)ZipEncryptionStrength.Aes256)
-                        throw new InvalidDataException("Unsupported WinZip AES strength.");
+                    if (encryptionType != (byte)ZipEncryptionType.Aes128 && encryptionType != (byte)ZipEncryptionType.Aes256)
+                        throw new InvalidDataException("Unsupported WinZip AES encryption type.");
 
-                    this.IsEncrypted = true;
-                    this.EncryptionStrength = (ZipEncryptionStrength)strength;
+                    this.EncryptionType = (ZipEncryptionType)encryptionType;
                     this.AesVendorVersion = vendorVersion;
                     this.Method = (ZipStorer.Compression)compressionMethod;
                 }
@@ -196,7 +192,7 @@ namespace System.IO.Compression
             BitConverter.GetBytes(this.AesVendorVersion == 0 ? (ushort)2 : this.AesVendorVersion).CopyTo(info, 4);
             info[6] = (byte)'A';
             info[7] = (byte)'E';
-            info[8] = (byte)this.EncryptionStrength;
+            info[8] = (byte)this.EncryptionType;
             BitConverter.GetBytes((ushort)this.Method).CopyTo(info, 9);
             return info;
         }

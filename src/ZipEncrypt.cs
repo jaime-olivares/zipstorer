@@ -8,7 +8,7 @@ namespace System.IO.Compression
     /// <summary>
     /// Encryption type used for ZIP entries.
     /// </summary>
-    public enum ZipEncryptionStrength : byte
+    public enum ZipEncryptionType : byte
     {
         /// <summary>No encryption.</summary>
         None = 0,
@@ -51,10 +51,10 @@ namespace System.IO.Compression
         }
 
         [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "The WinZip AES format requires HMAC-SHA1 for its authentication code.")]
-        internal static ZipEncrypt CreateEncryptor(Stream output, byte[] password, ZipEncryptionStrength strength)
+        internal static ZipEncrypt CreateEncryptor(Stream output, byte[] password, ZipEncryptionType type)
         {
-            int keyLength = GetKeyLength(strength);
-            int saltLength = GetSaltLength(strength);
+            int keyLength = GetKeyLength(type);
+            int saltLength = GetSaltLength(type);
             byte[] salt = new byte[saltLength];
             using (RandomNumberGenerator random = RandomNumberGenerator.Create())
                 random.GetBytes(salt);
@@ -78,10 +78,10 @@ namespace System.IO.Compression
         }
 
         [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "The WinZip AES format requires HMAC-SHA1 for its authentication code.")]
-        internal static ZipEncrypt CreateDecryptor(Stream input, byte[] password, ZipEncryptionStrength strength, long compressedSize)
+        internal static ZipEncrypt CreateDecryptor(Stream input, byte[] password, ZipEncryptionType type, long compressedSize)
         {
-            int keyLength = GetKeyLength(strength);
-            int saltLength = GetSaltLength(strength);
+            int keyLength = GetKeyLength(type);
+            int saltLength = GetSaltLength(type);
             long overhead = saltLength + PasswordVerifierLength + AuthenticationCodeLength;
             if (compressedSize < overhead)
                 throw new InvalidDataException("Invalid WinZip AES entry size.");
@@ -271,19 +271,19 @@ namespace System.IO.Compression
                 return derive.GetBytes(keyLength * 2 + PasswordVerifierLength);
         }
 
-        private static int GetKeyLength(ZipEncryptionStrength strength)
+        private static int GetKeyLength(ZipEncryptionType type)
         {
-            switch (strength)
+            switch (type)
             {
-                case ZipEncryptionStrength.Aes128: return 16;
-                case ZipEncryptionStrength.Aes256: return 32;
-                default: throw new ArgumentOutOfRangeException(nameof(strength));
+                case ZipEncryptionType.Aes128: return 16;
+                case ZipEncryptionType.Aes256: return 32;
+                default: throw new ArgumentOutOfRangeException(nameof(type));
             }
         }
 
-        private static int GetSaltLength(ZipEncryptionStrength strength)
+        private static int GetSaltLength(ZipEncryptionType type)
         {
-            return strength == ZipEncryptionStrength.Aes128 ? SaltLength128 : SaltLength256;
+            return type == ZipEncryptionType.Aes128 ? SaltLength128 : SaltLength256;
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, int offset, int count)

@@ -178,7 +178,7 @@ namespace ZipStorerTest
         [TestMethod]
         public async Task WinZipAesRoundTrip_Test()
         {
-            foreach (ZipEncryptionStrength strength in new[] { ZipEncryptionStrength.Aes128, ZipEncryptionStrength.Aes256 })
+            foreach (ZipEncryptionType type in new[] { ZipEncryptionType.Aes128, ZipEncryptionType.Aes256 })
             {
                 foreach (ZipStorer.Compression method in new[] { ZipStorer.Compression.Store, ZipStorer.Compression.Deflate })
                 {
@@ -186,7 +186,7 @@ namespace ZipStorerTest
                     {
                         using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
                         {
-                            zip.SetPassword("correct horse battery staple", strength);
+                            zip.SetPassword("correct horse battery staple", type);
                             using (var input = new MemoryStream(this.loremIpsum))
                                 zip.AddStream(method, "encrypted.txt", input, this.baseDate);
                         }
@@ -195,8 +195,7 @@ namespace ZipStorerTest
                         using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
                         {
                             ZipFileEntry entry = zip.ReadCentralDir()[0];
-                            Assert.IsTrue(entry.IsEncrypted);
-                            Assert.AreEqual(strength, entry.EncryptionStrength);
+                            Assert.AreEqual(type, entry.EncryptionType);
                             Assert.AreEqual(method, entry.Method);
 
                             zip.SetPassword("correct horse battery staple");
@@ -218,7 +217,7 @@ namespace ZipStorerTest
             {
                 using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
                 {
-                    zip.SetPassword("password", ZipEncryptionStrength.None);
+                    zip.SetPassword("password", ZipEncryptionType.None);
                     using (var input = new MemoryStream(this.loremIpsum))
                         zip.AddStream(ZipStorer.Compression.Deflate, "plain.txt", input, this.baseDate);
                 }
@@ -227,7 +226,7 @@ namespace ZipStorerTest
                 using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
                 {
                     ZipFileEntry entry = zip.ReadCentralDir()[0];
-                    Assert.IsFalse(entry.IsEncrypted);
+                    Assert.AreEqual(ZipEncryptionType.None, entry.EncryptionType);
                     using (var output = new MemoryStream())
                     {
                         Assert.IsTrue(await zip.ExtractFileAsync(entry, output));
