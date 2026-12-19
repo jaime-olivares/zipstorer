@@ -41,5 +41,10 @@ namespace System.IO.Compression
 
             return crc;
         }
+
+        internal static UInt32 UpdateCRC(UInt32 init, byte value)
+        {
+            return CrcTable[(init ^ value) & 0xFF] ^ (init >> 8);
+        }
     }
 }

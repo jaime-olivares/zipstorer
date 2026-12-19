@@ -1,6 +1,7 @@
-using System;
+// ZipStorer, by Jaime Olivares
+// Website: http://github.com/jaime-olivares/zipstorer
+
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Security.Cryptography;
 
 namespace System.IO.Compression
@@ -16,6 +17,8 @@ namespace System.IO.Compression
         Aes128 = 1,
         /// <summary>AES with a 256-bit key.</summary>
         Aes256 = 3,
+        /// <summary>Traditional PKWARE ZipCrypto. Supported for extraction only.</summary>
+        ZipCrypto = 4,
         /// <summary>An encrypted entry whose encryption is not supported.</summary>
         Unsupported = 255
     }
