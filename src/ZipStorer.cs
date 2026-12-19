@@ -74,6 +74,7 @@ namespace System.IO.Compression
         private static Encoding DefaultEncoding;
         // leave the stream open after the ZipStorer object is disposed
         private bool LeaveOpen;
+        private readonly SemaphoreSlim ReadCentralDirAsyncLock = new SemaphoreSlim(1, 1);
         // Password bytes are retained only while this ZipStorer instance is in use.
         private byte[] PasswordBytes;
         private ZipEncryptionType EncryptionType = ZipEncryptionType.None;
@@ -316,6 +317,7 @@ namespace System.IO.Compression
                 Comment = comment ?? string.Empty,
                 Crc32 = 0,  // to be updated later
                 HeaderOffset = this.ZipFileStream.Position,  // offset within file of the start of this local record
+                LocalHeaderNeedsZip64Reservation = !source.CanSeek || (ForceDeflating && source.Length != 0),
                 CreationTime = modTime,
                 ModifyTime = modTime,
                 AccessTime = modTime
@@ -514,30 +516,38 @@ namespace System.IO.Compression
         /// <param name="skipFileOffsetCalculation">Delay file offset calculation</param>
         /// <param name="cancellationToken">Token to cancel the operation</param>
         /// <returns>List of all entries in directory</returns>
-        /// <remarks>Not safe for concurrent calls on the same instance because it seeks <c>ZipFileStream</c>.</remarks>
+        /// <remarks>Concurrent calls to this method on the same instance are serialized. Do not call it concurrently with other methods that access the archive stream.</remarks>
         public async Task<List<ZipFileEntry>> ReadCentralDirAsync(bool skipFileOffsetCalculation = false, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            long lastPos = this.ZipFileStream.Position;
-            List<ZipFileEntry> entries = this.ReadCentralDir(true);
+            await this.ReadCentralDirAsyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            long lastPos = 0;
             try
             {
-                if (!skipFileOffsetCalculation)
+                lastPos = this.ZipFileStream.Position;
+                List<ZipFileEntry> entries = this.ReadCentralDir(true);
+                try
                 {
-                    foreach (ZipFileEntry entry in entries)
+                    if (!skipFileOffsetCalculation)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        entry.FileOffset = await this.getFileOffsetAsync(entry.HeaderOffset, cancellationToken).ConfigureAwait(false);
+                        foreach (ZipFileEntry entry in entries)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            entry.FileOffset = await this.getFileOffsetAsync(entry.HeaderOffset, cancellationToken).ConfigureAwait(false);
+                        }
                     }
+                    return entries;
+                }
+                finally
+                {
+                    this.ZipFileStream.Position = lastPos;
                 }
             }
             finally
             {
-                this.ZipFileStream.Position = lastPos;
+                this.ReadCentralDirAsyncLock.Release();
             }
-
-            return entries;
         }
 
         /// <summary>
@@ -1075,32 +1085,56 @@ namespace System.IO.Compression
         */
         private void writeEndRecord(long size, long offset)
         {
-            long dirOffset = ZipFileStream.Length;
+            if (this.ZipFileStream.Length > this.ZipFileStream.Position)
+            {
+                try
+                {
+                    this.ZipFileStream.SetLength(this.ZipFileStream.Position);
+                }
+                catch (NotSupportedException)
+                {
+                    // Keep the end records at EOF for seekable streams that cannot be truncated.
+                    this.ZipFileStream.Position = this.ZipFileStream.Length;
+                }
+            }
 
-            // Zip64 end of central directory record
-            this.ZipFileStream.Position = dirOffset;
-            this.ZipFileStream.Write(new byte[] { 80, 75, 6, 6 }, 0, 4);
-            this.ZipFileStream.Write(BitConverter.GetBytes((Int64)44), 0, 8); // size of zip64 end of central directory
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt16)45), 0, 2); // version made by
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt16)45), 0, 2); // version needed to extract 
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // current disk
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // start of central directory 
-            this.ZipFileStream.Write(BitConverter.GetBytes((Int64)Files.Count + ExistingFiles), 0, 8); // total number of entries in the central directory in disk
-            this.ZipFileStream.Write(BitConverter.GetBytes((Int64)Files.Count + ExistingFiles), 0, 8); // total number of entries in the central directory
-            this.ZipFileStream.Write(BitConverter.GetBytes(size), 0, 8); // size of the central directory
-            this.ZipFileStream.Write(BitConverter.GetBytes(offset), 0, 8); // offset of start of central directory with respect to the starting disk number
+            long entries = Files.Count + ExistingFiles;
+            bool zip64Entries = entries >= ushort.MaxValue;
+            bool zip64Size = size >= uint.MaxValue;
+            bool zip64Offset = offset >= uint.MaxValue;
+            bool requiresZip64 = zip64Entries || zip64Size || zip64Offset;
 
-            // Zip64 end of central directory locator
-            this.ZipFileStream.Write(new byte[] { 80, 75, 6, 7 }, 0, 4);
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // number of the disk 
-            this.ZipFileStream.Write(BitConverter.GetBytes(dirOffset), 0, 8); // relative offset of the zip64 end of central directory record
-            this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)1), 0, 4); // total number of disks 
+            if (requiresZip64)
+            {
+                long dirOffset = this.ZipFileStream.Position;
+
+                // Zip64 end of central directory record
+                this.ZipFileStream.Write(new byte[] { 80, 75, 6, 6 }, 0, 4);
+                this.ZipFileStream.Write(BitConverter.GetBytes((Int64)44), 0, 8); // size of zip64 end of central directory
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt16)45), 0, 2); // version made by
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt16)45), 0, 2); // version needed to extract
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // current disk
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // start of central directory
+                this.ZipFileStream.Write(BitConverter.GetBytes(entries), 0, 8); // total number of entries on disk
+                this.ZipFileStream.Write(BitConverter.GetBytes(entries), 0, 8); // total number of entries
+                this.ZipFileStream.Write(BitConverter.GetBytes(size), 0, 8); // size of the central directory
+                this.ZipFileStream.Write(BitConverter.GetBytes(offset), 0, 8); // offset of the central directory
+
+                // Zip64 end of central directory locator
+                this.ZipFileStream.Write(new byte[] { 80, 75, 6, 7 }, 0, 4);
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)0), 0, 4); // number of the disk
+                this.ZipFileStream.Write(BitConverter.GetBytes(dirOffset), 0, 8); // offset of the Zip64 end record
+                this.ZipFileStream.Write(BitConverter.GetBytes((UInt32)1), 0, 4); // total number of disks
+            }
 
             Encoding encoder = this.EncodeUTF8 ? Encoding.UTF8 : DefaultEncoding;
             byte[] encodedComment = this.CommentBytes ?? encoder.GetBytes(this.Comment);
 
             this.ZipFileStream.Write(new byte[] { 80, 75, 5, 6, 0, 0, 0, 0 }, 0, 8);
-            this.ZipFileStream.Write(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, 0, 12);
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zip64Entries ? ushort.MaxValue : entries)), 0, 2); // entries on this disk
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zip64Entries ? ushort.MaxValue : entries)), 0, 2); // total entries
+            this.ZipFileStream.Write(BitConverter.GetBytes(zip64Size ? uint.MaxValue : (uint)size), 0, 4); // central directory size
+            this.ZipFileStream.Write(BitConverter.GetBytes(zip64Offset ? uint.MaxValue : (uint)offset), 0, 4); // central directory offset
             this.ZipFileStream.Write(BitConverter.GetBytes((ushort)encodedComment.Length), 0, 2);
             this.ZipFileStream.Write(encodedComment, 0, encodedComment.Length);
         }
@@ -1273,12 +1307,16 @@ namespace System.IO.Compression
                     {
                         long dirPosition = position;
 
-                        this.ZipFileStream.Seek(6, SeekOrigin.Current);
-
-                        long entries = br.ReadUInt16();
-                        long centralSize = br.ReadUInt32();
-                        long centralDirOffset = br.ReadUInt32();
+                        br.ReadUInt16(); // disk number
+                        br.ReadUInt16(); // disk containing the central directory
+                        ushort entriesOnDisk32 = br.ReadUInt16();
+                        ushort entries32 = br.ReadUInt16();
+                        uint centralSize32 = br.ReadUInt32();
+                        uint centralDirOffset32 = br.ReadUInt32();
                         UInt16 commentSize = br.ReadUInt16();
+                        long entries = entries32;
+                        long centralSize = centralSize32;
+                        long centralDirOffset = centralDirOffset32;
 
                         var commentPosition = ZipFileStream.Position;
 
@@ -1287,7 +1325,19 @@ namespace System.IO.Compression
                         if (commentPosition + commentSize != this.ZipFileStream.Length)
                             continue;
 
-                        if (centralDirOffset == 0xffffffff) // It is a Zip64 file
+                        bool hasZip64Sentinel = entriesOnDisk32 == ushort.MaxValue ||
+                            entries32 == ushort.MaxValue ||
+                            centralSize32 == uint.MaxValue ||
+                            centralDirOffset32 == uint.MaxValue;
+                        bool hasZip64Locator = false;
+                        if (dirPosition >= 20)
+                        {
+                            this.ZipFileStream.Position = dirPosition - 20;
+                            hasZip64Locator = br.ReadUInt32() == Zip64EndOfCentralDirLocatorSignature;
+                            this.ZipFileStream.Position = commentPosition;
+                        }
+
+                        if (hasZip64Sentinel || hasZip64Locator)
                         {
                             this.ZipFileStream.Position = dirPosition - 20;
 
@@ -1312,6 +1362,9 @@ namespace System.IO.Compression
                             centralDirOffset = br.ReadInt64();
                         }
 
+                        if (centralSize < 0 || centralSize > int.MaxValue || centralDirOffset < 0)
+                            return false;
+
                         this.ZipFileStream.Position = commentPosition;
                         this.CommentBytes = br.ReadBytes(commentSize);
                         if (this.CommentBytes.Length != commentSize)
@@ -1319,7 +1372,7 @@ namespace System.IO.Compression
 
                         // Copy entire central directory to a memory buffer
                         this.ExistingFiles = entries;
-                        this.CentralDirImage = new byte[centralSize];
+                        this.CentralDirImage = new byte[(int)centralSize];
                         this.ZipFileStream.Seek(centralDirOffset, SeekOrigin.Begin);
                         readExactly(this.ZipFileStream, this.CentralDirImage);
 

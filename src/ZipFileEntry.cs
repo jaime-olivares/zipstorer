@@ -74,14 +74,17 @@ namespace System.IO.Compression
         }
 
         internal bool LocalHeaderUsesZip64 { get; set; }
+        internal bool LocalHeaderNeedsZip64Reservation { get; set; }
 
         public byte[] CreateExtraInfo(bool localHeader)
         {
             if (this.EncryptionType == ZipEncryptionType.Unsupported)
                 throw new NotSupportedException("Cannot write an entry with unsupported encryption.");
 
-            var zip64FileSize = this.FileSize >= 0xFFFFFFFF || localHeader && this.FileSize == 0;
-            var zip64CompSize = this.CompressedSize >= 0xFFFFFFFF || localHeader && (this.FileSize == 0 || this.FileSize >= 0xFFFFFFFF);
+            bool localHeaderZip64Sizes = localHeader &&
+                (this.LocalHeaderNeedsZip64Reservation || this.FileSize >= 0xFFFFFFFF || this.CompressedSize >= 0xFFFFFFFF);
+            var zip64FileSize = this.FileSize >= 0xFFFFFFFF || localHeaderZip64Sizes;
+            var zip64CompSize = this.CompressedSize >= 0xFFFFFFFF || localHeaderZip64Sizes;
             var zip64Offset = !localHeader && this.HeaderOffset >= 0xFFFFFFFF;
             int offset = (zip64FileSize ? 8 : 0) + (zip64CompSize ? 8 : 0) + (zip64Offset ? 8 : 0);
             

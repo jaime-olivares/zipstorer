@@ -80,7 +80,7 @@ namespace ZipStorerTest
         [DataTestMethod]
         [DataRow(true)]
         [DataRow(false)]
-        public void LocalZip64SizesRequireVersion45(bool empty)
+        public void LocalZip64ReservationIsUsedOnlyWhenNeeded(bool empty)
         {
             using (var stream = new MemoryStream())
             {
@@ -92,13 +92,18 @@ namespace ZipStorerTest
                 }
 
                 byte[] archive = stream.ToArray();
-                Assert.AreEqual((ushort)45, BitConverter.ToUInt16(archive, 4));
-                Assert.AreEqual(uint.MaxValue, BitConverter.ToUInt32(archive, 18));
-                Assert.AreEqual(uint.MaxValue, BitConverter.ToUInt32(archive, 22));
-                int locator = archive.Length - 22 - 20;
-                int end64 = checked((int)BitConverter.ToInt64(archive, locator + 8));
-                int central = checked((int)BitConverter.ToInt64(archive, end64 + 48));
-                Assert.AreEqual((ushort)45, BitConverter.ToUInt16(archive, central + 6));
+                bool usesLocalZip64 = !empty;
+                Assert.AreEqual(usesLocalZip64 ? (ushort)45 : (ushort)10, BitConverter.ToUInt16(archive, 4));
+                Assert.AreEqual(usesLocalZip64 ? uint.MaxValue : 0u, BitConverter.ToUInt32(archive, 18));
+                Assert.AreEqual(usesLocalZip64 ? uint.MaxValue : 0u, BitConverter.ToUInt32(archive, 22));
+
+                int endRecord = archive.Length - 22;
+                Assert.AreEqual(0x06054b50u, BitConverter.ToUInt32(archive, endRecord));
+                Assert.AreNotEqual(0x07064b50u, BitConverter.ToUInt32(archive, endRecord - 20));
+                Assert.AreEqual((ushort)1, BitConverter.ToUInt16(archive, endRecord + 10));
+                int central = checked((int)BitConverter.ToUInt32(archive, endRecord + 16));
+                Assert.AreEqual((uint)(endRecord - central), BitConverter.ToUInt32(archive, endRecord + 12));
+                Assert.AreEqual(usesLocalZip64 ? (ushort)45 : (ushort)10, BitConverter.ToUInt16(archive, central + 6));
 
                 stream.Position = 0;
                 using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true))
@@ -112,7 +117,7 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
-        public void RemovingEntriesPreservesLocalZip64Version()
+        public void RemovingEntriesKeepsEmptyEntryNonZip64()
         {
             string path = Path.Combine(Path.GetTempPath(), "zipstorer-" + Guid.NewGuid().ToString("N") + ".zip");
             try
@@ -137,11 +142,12 @@ namespace ZipStorerTest
                 }
 
                 byte[] archive = File.ReadAllBytes(path);
-                Assert.AreEqual((ushort)45, BitConverter.ToUInt16(archive, 4));
-                int locator = archive.Length - 22 - 20;
-                int end64 = checked((int)BitConverter.ToInt64(archive, locator + 8));
-                int central = checked((int)BitConverter.ToInt64(archive, end64 + 48));
-                Assert.AreEqual((ushort)45, BitConverter.ToUInt16(archive, central + 6));
+                Assert.AreEqual((ushort)10, BitConverter.ToUInt16(archive, 4));
+                int endRecord = archive.Length - 22;
+                Assert.AreEqual(0x06054b50u, BitConverter.ToUInt32(archive, endRecord));
+                Assert.AreEqual((ushort)1, BitConverter.ToUInt16(archive, endRecord + 10));
+                int central = checked((int)BitConverter.ToUInt32(archive, endRecord + 16));
+                Assert.AreEqual((ushort)10, BitConverter.ToUInt16(archive, central + 6));
             }
             finally
             {
