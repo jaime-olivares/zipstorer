@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  pull_request:
   push:
     branches:
       - master
@@ -9,6 +10,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -36,7 +38,20 @@ jobs:
         run: dotnet test test/*.csproj --logger:trx --configuration Release --framework net10.0
         env:
           TEST_TITLE: ZipStorer unit test
-        
+
+  native-zip64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Extract ZIP64 archives with Windows tar.exe
+        run: dotnet test test/ZipStorerTest.csproj --configuration Release --filter "TestCategory=WindowsZip64" --logger "console;verbosity=normal"
+        env:
+          ZIPSTORER_NATIVE_ZIP64_TEST: '1'
+
   deploy:
     runs-on: ubuntu-latest
     needs: test
