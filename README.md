@@ -21,6 +21,7 @@ ZipStorer has the following advantages:
 * Support for Zip64 (file sizes > 4GB) 
 * Support for UTF8 and CP 437 Encodings
 * WinZip AES encryption (128 and 256)
+* Trimming and Native AOT compatibility
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
 ## Using the code
