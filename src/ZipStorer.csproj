@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+c﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <Description>A Pure C# class to handle Zip files</Description>
         <Authors>Jaime Olivares</Authors>
@@ -7,7 +7,7 @@
         <AssemblyName>ZipStorer</AssemblyName>
         <AssemblyTitle>ZipStorer</AssemblyTitle>
         <PackageId>ZipStorer</PackageId>
-        <PackageTags>zip;archive;deflate;dotnet</PackageTags>
+        <PackageTags>zip;archive;deflate;dotnet;zip64;encrypt;decrypt</PackageTags>
         <PackageProjectUrl>https://github.com/jaime-olivares/zipstorer</PackageProjectUrl>
         <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
         <RepositoryType>git</RepositoryType>
