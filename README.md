@@ -20,6 +20,7 @@ ZipStorer has the following advantages:
 * Async methods for storing and extracting files 
 * Support for Zip64 (file sizes > 4GB) 
 * Support for UTF8 and CP 437 Encodings
+* WinZip AES encryption (128 and 256)
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
 ## Using the code
