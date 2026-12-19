@@ -156,6 +156,8 @@ The current release of ZipStorer supports both files and streams for creating an
     public Task<List<ZipFileEntry>> ReadCentralDirAsync(bool skipFileOffsetCalculation = false, CancellationToken cancellationToken = default);
 ````
 
+Operations that access the archive stream are not generally thread-safe on the same `ZipStorer` instance; **do not run them concurrently**. Concurrent `ReadCentralDirAsync` calls are serialized with each other, but are not synchronized with other methods that access the archive stream.
+
 For stream-based `Create` and `Open`, `leaveOpen: true` keeps the supplied stream open when the `ZipStorer` is closed or disposed. The default is `false`.
 
 ## Filename encoding

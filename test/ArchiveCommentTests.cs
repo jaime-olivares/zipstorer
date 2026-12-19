@@ -46,6 +46,36 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
+        public async System.Threading.Tasks.Task CloseAndDisposeAreIdempotentForLeaveOpenWriter()
+        {
+            using (var stream = new MemoryStream())
+            {
+                var zip = ZipStorer.Create(stream, leaveOpen: true);
+                try
+                {
+                    AddEntry(zip, "file");
+                    zip.Close();
+                    long archiveLength = stream.Length;
+                    zip.Close();
+                    Assert.AreEqual(archiveLength, stream.Length);
+
+                    zip.Dispose();
+                    zip.Dispose();
+                    Assert.IsTrue(stream.CanRead, "leaveOpen should keep the caller's stream open.");
+                    await Assert.ThrowsExceptionAsync<ObjectDisposedException>(() => zip.ReadCentralDirAsync());
+
+                    stream.Position = 0;
+                    using (var opened = ZipStorer.Open(stream, FileAccess.Read, leaveOpen: true))
+                        Assert.AreEqual(1, opened.ReadCentralDir().Count);
+                }
+                finally
+                {
+                    zip.Dispose();
+                }
+            }
+        }
+
+        [TestMethod]
         public void Utf8CommentCanBeDecodedAfterOpening()
         {
             using (var stream = new MemoryStream())

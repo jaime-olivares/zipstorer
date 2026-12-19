@@ -69,6 +69,8 @@ namespace System.IO.Compression
         private long ExistingFiles = 0;
         // File access for Open method
         private FileAccess Access;
+        // Close may be called explicitly and again during Dispose.
+        private bool IsClosed;
         // Dispose control
         private bool IsDisposed = false;
         // Default filename encoder
@@ -402,6 +404,9 @@ namespace System.IO.Compression
         /// <remarks>This is a required step, unless automatic dispose is used</remarks>
         public void Close()
         {
+            if (this.IsClosed)
+                return;
+
             if (this.Access != FileAccess.Read && Files.Count > 0)
             {
                 long centralOffset = this.ZipFileStream.Position;
@@ -429,6 +434,8 @@ namespace System.IO.Compression
                 this.ZipFileStream.Dispose();
                 this.ZipFileStream = null;
             }
+
+            this.IsClosed = true;
         }
 
         /// <summary>
@@ -975,6 +982,7 @@ namespace System.IO.Compression
 
             public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 this.spillToFileIfNeeded(this.Position + count);
                 return this.inner.WriteAsync(buffer, offset, count, cancellationToken);
             }
@@ -1549,6 +1557,7 @@ namespace System.IO.Compression
                         Array.Clear(this.PasswordBytes, 0, this.PasswordBytes.Length);
                         this.PasswordBytes = null;
                     }
+                    this.ReadCentralDirAsyncLock.Dispose();
                 }
 
                 IsDisposed = true;
