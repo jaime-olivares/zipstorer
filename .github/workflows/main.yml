@@ -54,6 +54,9 @@ jobs:
           ZIPSTORER_NATIVE_ZIP64_TEST: '1'
 
   deploy:
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     needs: 
       - test
@@ -67,7 +70,8 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Prepare NuGet package
         run: dotnet pack **/ZipStorer.csproj --configuration Release
+      - name: Authenticate with NuGet
+        uses: NuGet/login@v1
+        id: nuget-login
       - name: Publish NuGet package
-        env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: dotnet nuget push **/*.nupkg -k $NUGET_API_KEY -s https://api.nuget.org/v3/index.json
+        run: dotnet nuget push **/*.nupkg --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json
