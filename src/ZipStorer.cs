@@ -35,7 +35,7 @@ namespace System.IO.Compression
         #region Public properties
         /// <summary>True if UTF8 encoding for filename and comments, false if default (CP 437)</summary>
         public bool EncodeUTF8 { get; set; } = false;
-        /// <summary>Force deflate algotithm even if it inflates the stored file. Off by default.</summary>
+        /// <summary>Force deflate algorithm even if it inflates the stored file. Off by default.</summary>
         public bool ForceDeflating { get; set; } = false;
         /// <summary>The archive comment. Existing comments are decoded using UTF-8 when <see cref="EncodeUTF8"/> is true, or CP 437 otherwise.</summary>
         public string Comment
@@ -877,8 +877,7 @@ namespace System.IO.Compression
                 }
 
                 zip.Close();
-                File.Delete(zip.FileName);
-                File.Move(tempZipName, zip.FileName);
+                File.Replace(tempZipName, zip.FileName, null);
 
                 zip = Open(zip.FileName, zip.Access);
             }
