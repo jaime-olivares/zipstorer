@@ -110,6 +110,7 @@ namespace System.IO.Compression
             Array.Clear(derived, 0, derived.Length);
 
             Aes algorithm = CreateAes(encryptionKey);
+            // WinZip AES uses CTR mode, which applies the forward AES block cipher for both encryption and decryption.
             var aes = algorithm.CreateEncryptor();
             var hmac = new HMACSHA1(authenticationKey);
             Array.Clear(encryptionKey, 0, encryptionKey.Length);

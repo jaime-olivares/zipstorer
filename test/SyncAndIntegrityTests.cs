@@ -162,6 +162,31 @@ namespace ZipStorerTest
         }
 
         [TestMethod]
+        public async Task WinZipAesExtractionSpillsLargeVerifiedOutput()
+        {
+            byte[] data = new byte[1024 * 1024 + 1];
+            new Random(1729).NextBytes(data);
+            using (var archive = new MemoryStream())
+            {
+                using (var zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("spooled staging password");
+                    using (var input = new MemoryStream(data))
+                        zip.AddStream(ZipStorer.Compression.Store, "large.bin", input, Date);
+                }
+
+                archive.Position = 0;
+                using (var zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                using (var output = new MemoryStream())
+                {
+                    zip.SetPassword("spooled staging password");
+                    Assert.IsTrue(await zip.ExtractFileAsync(zip.ReadCentralDir()[0], output));
+                    CollectionAssert.AreEqual(data, output.ToArray());
+                }
+            }
+        }
+
+        [TestMethod]
         public void RemoveEntriesPropagatesTruncatedEntryFailures()
         {
             string path = Path.Combine(Path.GetTempPath(), "zipstorer-corrupt-" + Guid.NewGuid().ToString("N") + ".zip");

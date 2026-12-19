@@ -19,6 +19,7 @@ namespace System.IO.Compression
         private const uint EndOfCentralDirSignature = 0x06054b50;
         private const uint Zip64EndOfCentralDirSignature = 0x06064b50;
         private const uint Zip64EndOfCentralDirLocatorSignature = 0x07064b50;
+        private const long InMemoryVerificationStagingLimit = 1024 * 1024;
 
         /// <summary>
         /// Compression method enumeration
@@ -658,7 +659,7 @@ namespace System.IO.Compression
                 throw new InvalidOperationException("Set a password before extracting an encrypted entry.");
 
             ZipEncrypt decryptStream = null;
-            FileStream verifiedOutput = null;
+            StagingStream verifiedOutput = null;
             try
             {
                 Stream inputStream;
@@ -666,7 +667,7 @@ namespace System.IO.Compression
                 if (isEncrypted)
                 {
                     // Stage decrypted data so failed password/MAC/CRC checks never write partial output.
-                    verifiedOutput = createTemporaryStream();
+                    verifiedOutput = new StagingStream();
                     this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
                     decryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize);
                     inputStream = decryptStream;
@@ -921,6 +922,79 @@ namespace System.IO.Compression
         {
             string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zipstorer.tmp");
             return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65535, FileOptions.DeleteOnClose);
+        }
+
+        private sealed class StagingStream : Stream
+        {
+            private Stream inner = new MemoryStream();
+
+            public override bool CanRead => this.inner.CanRead;
+            public override bool CanSeek => this.inner.CanSeek;
+            public override bool CanWrite => this.inner.CanWrite;
+            public override long Length => this.inner.Length;
+            public override long Position
+            {
+                get => this.inner.Position;
+                set => this.inner.Position = value;
+            }
+
+            public override void Flush() => this.inner.Flush();
+
+            public override Task FlushAsync(CancellationToken cancellationToken) => this.inner.FlushAsync(cancellationToken);
+
+            public override int Read(byte[] buffer, int offset, int count) => this.inner.Read(buffer, offset, count);
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                this.inner.ReadAsync(buffer, offset, count, cancellationToken);
+
+            public override long Seek(long offset, SeekOrigin origin) => this.inner.Seek(offset, origin);
+
+            public override void SetLength(long value)
+            {
+                this.spillToFileIfNeeded(value);
+                this.inner.SetLength(value);
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                this.spillToFileIfNeeded(this.Position + count);
+                this.inner.Write(buffer, offset, count);
+            }
+
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                this.spillToFileIfNeeded(this.Position + count);
+                return this.inner.WriteAsync(buffer, offset, count, cancellationToken);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                    this.inner.Dispose();
+                base.Dispose(disposing);
+            }
+
+            private void spillToFileIfNeeded(long requiredLength)
+            {
+                if (!(this.inner is MemoryStream memory) || requiredLength <= InMemoryVerificationStagingLimit)
+                    return;
+
+                var file = createTemporaryStream();
+                try
+                {
+                    long position = memory.Position;
+                    memory.Position = 0;
+                    memory.CopyTo(file);
+                    file.Position = position;
+                    this.inner = file;
+                    memory.Dispose();
+                }
+                catch
+                {
+                    file.Dispose();
+                    throw;
+                }
+            }
         }
 
         private async Task<long> getFileOffsetAsync(long headerOffset, CancellationToken cancellationToken)
