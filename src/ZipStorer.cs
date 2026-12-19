@@ -73,6 +73,9 @@ namespace System.IO.Compression
         private static Encoding DefaultEncoding;
         // leave the stream open after the ZipStorer object is disposed
         private bool LeaveOpen;
+        // Password bytes are retained only while this ZipStorer instance is in use.
+        private byte[] PasswordBytes;
+        private ZipEncryptionStrength EncryptionStrength = ZipEncryptionStrength.Aes256;
         #endregion
 
         #region Public static methods
@@ -196,6 +199,34 @@ namespace System.IO.Compression
 
         #region Public methods
         /// <summary>
+        /// Sets the password used to encrypt newly added entries and decrypt encrypted entries.
+        /// New entries use WinZip AES-256 by default.
+        /// </summary>
+        /// <param name="password">Password, or null to disable encryption.</param>
+        public void SetPassword(string password)
+        {
+            this.SetPassword(password, ZipEncryptionStrength.Aes256);
+        }
+
+        /// <summary>
+        /// Sets the password and WinZip AES strength used for newly added entries.
+        /// Encrypted entries are decrypted using the strength recorded in their ZIP metadata.
+        /// </summary>
+        /// <param name="password">Password, or null to disable encryption.</param>
+        /// <param name="strength">AES-128 or AES-256.</param>
+        public void SetPassword(string password, ZipEncryptionStrength strength)
+        {
+            if (strength != ZipEncryptionStrength.Aes128 && strength != ZipEncryptionStrength.Aes256)
+                throw new ArgumentOutOfRangeException(nameof(strength));
+
+            if (this.PasswordBytes != null)
+                Array.Clear(this.PasswordBytes, 0, this.PasswordBytes.Length);
+
+            this.PasswordBytes = password == null ? null : Encoding.UTF8.GetBytes(password);
+            this.EncryptionStrength = strength;
+        }
+
+        /// <summary>
         /// Add full contents of a file into the Zip storage
         /// </summary>
         /// <param name="method">Compression method</param>
@@ -250,6 +281,13 @@ namespace System.IO.Compression
                 ModifyTime = modTime,
                 AccessTime = modTime
             };
+
+            if (this.PasswordBytes != null)
+            {
+                zfe.IsEncrypted = true;
+                zfe.EncryptionStrength = this.EncryptionStrength;
+                zfe.AesVendorVersion = 2;
+            }
 
             // Write local header
             this.writeLocalHeader(zfe);
@@ -384,6 +422,7 @@ namespace System.IO.Compression
                 ZipFileEntry zfe = new ZipFileEntry()
                 {
                     Method = (Compression)method,
+                    IsEncrypted = (BitConverter.ToUInt16(CentralDirImage, pointer + 8) & 1) != 0,
                     EncodeUTF8 = encodeUTF8,
                     Comment = string.Empty,
                     FilenameInZip = encoder.GetString(CentralDirImage, pointer + 46, filenameSize),
@@ -478,7 +517,14 @@ namespace System.IO.Compression
             // check signature
             byte[] signature = new byte[4];
             this.ZipFileStream.Seek(zfe.HeaderOffset, SeekOrigin.Begin);
-            await this.ZipFileStream.ReadAsync(signature, 0, 4);
+            int signatureBytesRead = 0;
+            while (signatureBytesRead < signature.Length)
+            {
+                int bytesRead = await this.ZipFileStream.ReadAsync(signature, signatureBytesRead, signature.Length - signatureBytesRead);
+                if (bytesRead == 0)
+                    return false;
+                signatureBytesRead += bytesRead;
+            }
 
             if (BitConverter.ToUInt32(signature, 0) != LocalFileHeaderSignature)
                 return false;
@@ -486,40 +532,85 @@ namespace System.IO.Compression
             if (zfe.FileOffset == 0)
                 zfe.FileOffset = this.getFileOffset(zfe.HeaderOffset);
 
+            ZipEncrypt decryptStream = null;
+            if (zfe.IsEncrypted)
+            {
+                if (zfe.EncryptionStrength != ZipEncryptionStrength.Aes128 && zfe.EncryptionStrength != ZipEncryptionStrength.Aes256)
+                    throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
+                if (this.PasswordBytes == null)
+                    throw new InvalidOperationException("Set a password before extracting an encrypted entry.");
+
+                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
+                using (ZipEncrypt verifier = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionStrength, zfe.CompressedSize))
+                {
+                    byte[] verificationBuffer = new byte[65535];
+                    while (await verifier.ReadAsync(verificationBuffer, 0, verificationBuffer.Length) > 0) { }
+                }
+
+                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
+                decryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionStrength, zfe.CompressedSize);
+            }
+
             // Buffered copy
             byte[] buffer = new byte[65535];
-            this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
+            Stream inputStream = (Stream)decryptStream ?? this.ZipFileStream;
+            if (decryptStream == null)
+                this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
             long bytesPending = zfe.FileSize;
+            uint crc32 = 0 ^ 0xffffffff;
 
-            if (zfe.Method == Compression.Store)
+            try
             {
-                while (bytesPending > 0)
-                {
-                    int bytesRead = await this.ZipFileStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
-                    await stream.WriteAsync(buffer, 0, bytesRead);
-                    bytesPending -= bytesRead;
-                }
-            }
-            else if (zfe.Method == Compression.Deflate)
-            {
-                // Use 'using' to ensure DeflateStream is disposed even if an exception occurs
-                using (var inStream = new DeflateStream(this.ZipFileStream, CompressionMode.Decompress, true))
+                if (zfe.Method == Compression.Store)
                 {
                     while (bytesPending > 0)
                     {
-                        int bytesRead = await inStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
+                        int bytesRead = await inputStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
+                        if (bytesRead == 0)
+                            throw new EndOfStreamException("Unexpected end of ZIP entry.");
                         await stream.WriteAsync(buffer, 0, bytesRead);
+                        if (zfe.IsEncrypted)
+                            crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
                         bytesPending -= bytesRead;
                     }
                 }
-            }
-            else
-            {
-                return false;
-            }
+                else if (zfe.Method == Compression.Deflate)
+                {
+                    // Use 'using' to ensure DeflateStream is disposed even if an exception occurs
+                    using (var inStream = new DeflateStream(inputStream, CompressionMode.Decompress, true))
+                    {
+                        while (bytesPending > 0)
+                        {
+                            int bytesRead = await inStream.ReadAsync(buffer, 0, (int)Math.Min(bytesPending, buffer.Length));
+                            if (bytesRead == 0)
+                                throw new InvalidDataException("Unexpected end of compressed ZIP entry.");
+                            await stream.WriteAsync(buffer, 0, bytesRead);
+                            if (zfe.IsEncrypted)
+                                crc32 = ZipCrc32.UpdateCRC(crc32, buffer, bytesRead);
+                            bytesPending -= bytesRead;
+                        }
+                    }
+                }
+                else
+                {
+                    return false;
+                }
 
-            await stream.FlushAsync();
-            return true;
+                if (decryptStream != null)
+                {
+                    while (await decryptStream.ReadAsync(buffer, 0, buffer.Length) > 0) { }
+                    if (zfe.AesVendorVersion == 1 && (crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
+                        throw new InvalidDataException("WinZip AES CRC check failed.");
+                }
+
+                await stream.FlushAsync();
+                return true;
+            }
+            finally
+            {
+                if (decryptStream != null)
+                    decryptStream.Dispose();
+            }
         }
 
         /// <summary>
@@ -714,9 +805,9 @@ namespace System.IO.Compression
             byte[] extraInfo = zfe.CreateExtraInfo(true);
 
             this.ZipFileStream.Write(BitConverter.GetBytes(LocalFileHeaderSignature), 0, 4);  // header signature
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsZip64ExtNeeded(3) ? 45 : zfe.Method == Compression.Deflate ? 20 : 10)), 0, 2); // version needed to extract
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.EncodeUTF8 ? 0x0800 : 0)), 0, 2); // filename and comment encoding 
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)zfe.Method), 0, 2);  // zipping method
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsAesEncrypted ? 51 : zfe.IsZip64ExtNeeded(3) ? 45 : zfe.Method == Compression.Deflate ? 20 : 10)), 0, 2); // version needed to extract
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)((zfe.EncodeUTF8 ? 0x0800 : 0) | (zfe.IsEncrypted ? 1 : 0))), 0, 2); // flags
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsAesEncrypted ? 99 : (ushort)zfe.Method)), 0, 2);  // zipping method
             this.ZipFileStream.Write(BitConverter.GetBytes(ZipDate.DateTimeToDosTime(zfe.ModifyTime)), 0, 4); // zipping date and time
             this.ZipFileStream.Write(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, 12); // unused CRC, un/compressed size, updated later
             this.ZipFileStream.Write(BitConverter.GetBytes((ushort)encodedFilename.Length), 0, 2); // filename length
@@ -759,11 +850,11 @@ namespace System.IO.Compression
             var isZip64 = zfe.IsZip64ExtNeeded(3);
 
             this.ZipFileStream.Write(BitConverter.GetBytes(CentralDirHeaderSignature), 0, 4);  // header signature
-            this.ZipFileStream.Write(new byte[] { (byte)(isZip64 ? 45 : 23), 0x0, (byte)(isZip64 ? 45 : zfe.Method == Compression.Deflate ? 20 : 10), 0 }, 0, 4);  // version made by / needed to extract
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.EncodeUTF8 ? 0x0800 : 0)), 0, 2); // filename and comment encoding 
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)zfe.Method), 0, 2);  // zipping method
+            this.ZipFileStream.Write(new byte[] { (byte)(isZip64 ? 45 : 23), 0x0, (byte)(zfe.IsAesEncrypted ? 51 : isZip64 ? 45 : zfe.Method == Compression.Deflate ? 20 : 10), 0 }, 0, 4);  // version made by / needed to extract
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)((zfe.EncodeUTF8 ? 0x0800 : 0) | (zfe.IsEncrypted ? 1 : 0))), 0, 2); // flags
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsAesEncrypted ? 99 : (ushort)zfe.Method)), 0, 2);  // zipping method
             this.ZipFileStream.Write(BitConverter.GetBytes(ZipDate.DateTimeToDosTime(zfe.ModifyTime)), 0, 4);  // zipping date and time
-            this.ZipFileStream.Write(BitConverter.GetBytes(zfe.Crc32), 0, 4); // file CRC
+            this.ZipFileStream.Write(BitConverter.GetBytes(zfe.IsAesEncrypted && zfe.AesVendorVersion != 1 ? 0u : zfe.Crc32), 0, 4); // file CRC
             this.ZipFileStream.Write(BitConverter.GetBytes(get32bitSize(zfe.CompressedSize)), 0, 4); // compressed file size
             this.ZipFileStream.Write(BitConverter.GetBytes(get32bitSize(zfe.FileSize)), 0, 4); // uncompressed file size
             this.ZipFileStream.Write(BitConverter.GetBytes((ushort)encodedFilename.Length), 0, 2); // Filename in zip
@@ -863,7 +954,8 @@ namespace System.IO.Compression
         // Copies all the source file into the zip storage
         private async Task<Compression> storeAsync(ZipFileEntry zfe, Stream source)
         {
-            if (source.Length == 0)
+            bool encrypt = this.PasswordBytes != null;
+            if (source.CanSeek && source.Length == 0 && !encrypt)
             {
                 zfe.FileSize = 0;
                 zfe.CompressedSize = 0;
@@ -880,10 +972,14 @@ namespace System.IO.Compression
             long posStart = this.ZipFileStream.Position;
             long sourceStart = source.CanSeek ? source.Position : 0;
 
+            ZipEncrypt encryptStream = encrypt
+                ? ZipEncrypt.CreateEncryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionStrength)
+                : null;
+
             if (zfe.Method == Compression.Store)
-                outStream = this.ZipFileStream;
+                outStream = (Stream)encryptStream ?? this.ZipFileStream;
             else
-                outStream = new DeflateStream(this.ZipFileStream, CompressionMode.Compress, true);
+                outStream = new DeflateStream((Stream)encryptStream ?? this.ZipFileStream, CompressionMode.Compress, true);
 
             zfe.Crc32 = 0 ^ 0xffffffff;
 
@@ -903,6 +999,8 @@ namespace System.IO.Compression
 
             if (zfe.Method == Compression.Deflate)
                 outStream.Dispose();
+            if (encryptStream != null)
+                encryptStream.Dispose();
 
             zfe.Crc32 ^= 0xFFFFFFFF;
             zfe.FileSize = (long)totalRead;
@@ -928,16 +1026,16 @@ namespace System.IO.Compression
             long lastPos = this.ZipFileStream.Position;  // remember position
 
             this.ZipFileStream.Position = zfe.HeaderOffset + 4;
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsZip64ExtNeeded(3) ? 45 : zfe.Method == Compression.Deflate ? 20 : 10)), 0, 2);  // version needed
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsAesEncrypted ? 51 : zfe.IsZip64ExtNeeded(3) ? 45 : zfe.Method == Compression.Deflate ? 20 : 10)), 0, 2);  // version needed
 
             this.ZipFileStream.Position = zfe.HeaderOffset + 8;
-            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)zfe.Method), 0, 2);  // zipping method
+            this.ZipFileStream.Write(BitConverter.GetBytes((ushort)(zfe.IsAesEncrypted ? 99 : (ushort)zfe.Method)), 0, 2);  // zipping method
 
             var zip64Sizes = updateLocalHeaderExtraFields(zfe);
 
             this.ZipFileStream.Position = zfe.HeaderOffset + 14;
 
-            this.ZipFileStream.Write(BitConverter.GetBytes(zfe.Crc32), 0, 4);  // Update CRC
+            this.ZipFileStream.Write(BitConverter.GetBytes(zfe.IsAesEncrypted ? 0u : zfe.Crc32), 0, 4);  // Update CRC
             this.ZipFileStream.Write(BitConverter.GetBytes(zip64Sizes ? 0xFFFFFFFF : zfe.CompressedSize), 0, 4);  // Compressed size
             this.ZipFileStream.Write(BitConverter.GetBytes(zip64Sizes ? 0xFFFFFFFF : zfe.FileSize), 0, 4);  // Uncompressed size
 
@@ -972,6 +1070,11 @@ namespace System.IO.Compression
                         this.ZipFileStream.Position = zfe.HeaderOffset + 30 + fileNameLength + 4 + pos;
                         this.ZipFileStream.Write(BitConverter.GetBytes((ulong)zfe.FileSize), 0, 8);
                         this.ZipFileStream.Write(BitConverter.GetBytes((ulong)zfe.CompressedSize), 0, 8);
+                    }
+                    else if (extraId == 0x9901 && length >= 7)
+                    {
+                        this.ZipFileStream.Position = zfe.HeaderOffset + 30 + fileNameLength + pos + 9;
+                        this.ZipFileStream.Write(BitConverter.GetBytes((ushort)zfe.Method), 0, 2);
                     }
                     pos += (int)length + 4;
                 }
@@ -1105,7 +1208,14 @@ namespace System.IO.Compression
             if (!IsDisposed)
             {
                 if (disposing)
+                {
                     this.Close();
+                    if (this.PasswordBytes != null)
+                    {
+                        Array.Clear(this.PasswordBytes, 0, this.PasswordBytes.Length);
+                        this.PasswordBytes = null;
+                    }
+                }
 
                 IsDisposed = true;
             }

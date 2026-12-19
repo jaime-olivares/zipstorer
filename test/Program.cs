@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace ZipStorerTest
@@ -171,6 +172,158 @@ namespace ZipStorerTest
                 Assert.IsFalse(dir.Count == 0);
                 Assert.IsTrue(dir[0].Method == ZipStorer.Compression.Deflate);
                 Assert.IsTrue(dir[0].CompressedSize < loremIpsum.Length);
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesRoundTrip_Test()
+        {
+            foreach (ZipEncryptionStrength strength in new[] { ZipEncryptionStrength.Aes128, ZipEncryptionStrength.Aes256 })
+            {
+                foreach (ZipStorer.Compression method in new[] { ZipStorer.Compression.Store, ZipStorer.Compression.Deflate })
+                {
+                    using (var archive = new MemoryStream())
+                    {
+                        using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                        {
+                            zip.SetPassword("correct horse battery staple", strength);
+                            using (var input = new MemoryStream(this.loremIpsum))
+                                zip.AddStream(method, "encrypted.txt", input, this.baseDate);
+                        }
+
+                        archive.Position = 0;
+                        using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                        {
+                            ZipFileEntry entry = zip.ReadCentralDir()[0];
+                            Assert.IsTrue(entry.IsEncrypted);
+                            Assert.AreEqual(strength, entry.EncryptionStrength);
+                            Assert.AreEqual(method, entry.Method);
+
+                            zip.SetPassword("correct horse battery staple");
+                            using (var output = new MemoryStream())
+                            {
+                                Assert.IsTrue(await zip.ExtractFileAsync(entry, output));
+                                CollectionAssert.AreEqual(this.loremIpsum, output.ToArray());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesRejectsIncorrectPassword_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("correct password");
+                    using (var input = new MemoryStream(this.loremIpsum))
+                        zip.AddStream(ZipStorer.Compression.Deflate, "encrypted.txt", input, this.baseDate);
+                }
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    zip.SetPassword("incorrect password");
+                    using (var output = new MemoryStream())
+                        await Assert.ThrowsExceptionAsync<CryptographicException>(
+                            () => zip.ExtractFileAsync(zip.ReadCentralDir()[0], output));
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesRejectsInvalidAuthenticationCode_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("correct password");
+                    using (var input = new MemoryStream(this.loremIpsum))
+                        zip.AddStream(ZipStorer.Compression.Deflate, "encrypted.txt", input, this.baseDate);
+                }
+
+                archive.Position = 0;
+                ZipFileEntry entry;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                    entry = zip.ReadCentralDir()[0];
+
+                long authenticationCodeOffset = entry.FileOffset + entry.CompressedSize - 1;
+                archive.Position = authenticationCodeOffset;
+                byte authenticationByte = (byte)(archive.ReadByte() ^ 0x80);
+                archive.Position = authenticationCodeOffset;
+                archive.WriteByte(authenticationByte);
+                archive.Position = 0;
+
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    zip.SetPassword("correct password");
+                    using (var output = new MemoryStream())
+                    {
+                        await Assert.ThrowsExceptionAsync<CryptographicException>(
+                            () => zip.ExtractFileAsync(zip.ReadCentralDir()[0], output));
+                        Assert.AreEqual(0, output.Length);
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesEmptyEntry_Test()
+        {
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("empty file password");
+                    using (var input = new MemoryStream())
+                        zip.AddStream(ZipStorer.Compression.Deflate, "empty.txt", input, this.baseDate);
+                }
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    zip.SetPassword("empty file password");
+                    using (var output = new MemoryStream())
+                    {
+                        Assert.IsTrue(await zip.ExtractFileAsync(zip.ReadCentralDir()[0], output));
+                        Assert.AreEqual(0, output.Length);
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task WinZipAesDeflateFallback_Test()
+        {
+            byte[] randomData = new byte[1024];
+            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
+                random.GetBytes(randomData);
+
+            using (var archive = new MemoryStream())
+            {
+                using (ZipStorer zip = ZipStorer.Create(archive, leaveOpen: true))
+                {
+                    zip.SetPassword("fallback password");
+                    using (var input = new MemoryStream(randomData))
+                        zip.AddStream(ZipStorer.Compression.Deflate, "random.bin", input, this.baseDate);
+                }
+
+                archive.Position = 0;
+                using (ZipStorer zip = ZipStorer.Open(archive, FileAccess.Read, leaveOpen: true))
+                {
+                    ZipFileEntry entry = zip.ReadCentralDir()[0];
+                    Assert.AreEqual(ZipStorer.Compression.Store, entry.Method);
+                    zip.SetPassword("fallback password");
+                    using (var output = new MemoryStream())
+                    {
+                        Assert.IsTrue(await zip.ExtractFileAsync(entry, output));
+                        CollectionAssert.AreEqual(randomData, output.ToArray());
+                    }
+                }
             }
         }
 
