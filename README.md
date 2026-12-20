@@ -72,8 +72,14 @@ The first method allows adding an existing file to the storage. The first argume
 
 Finally, it is required to close the storage with the *Close()* method. This will save the central directory information too. Alternatively, the *Dispose()* method can be used.
 
-## WinZip AES encryption
-Set a password before adding entries to encrypt them with WinZip AES-256. AES-128 can be selected explicitly. When reading an archive, set the password before extracting an AES-encrypted entry; the entry's encryption type is read from its ZIP metadata.
+## ZIP encryption
+New entries are encrypted with WinZip AES-256 when a password is set with `SetPassword("your password")`. To use AES-128 instead, pass the encryption type explicitly to `SetPassword` before adding the entries:
+
+````csharp
+zip.SetPassword("your password", ZipEncryptionType.Aes128);
+````
+
+Passing `ZipEncryptionType.Aes256` explicitly is also supported. The password and type affect entries added after the call. For extraction, set the password before extracting an encrypted entry; ZipStorer detects the entry's encryption format from its ZIP metadata, so the encryption type does not need to be specified.
 
 ````csharp
 using (ZipStorer zip = ZipStorer.Create(filename))
@@ -90,7 +96,9 @@ using (ZipStorer zip = ZipStorer.Open(filename, FileAccess.Read))
 }
 ````
 
-Use `zip.SetPassword("your password", ZipEncryptionType.Aes128)` to create AES-128 entries. Use `zip.SetPassword("your password", ZipEncryptionType.None)` to leave subsequently added entries unencrypted while retaining the password for extracting encrypted entries. Setting the password affects entries added after the call. AES-encrypted entries are authenticated during extraction. Entries using unsupported encryption, including traditional PKZIP/ZipCrypto, are reported as `ZipEncryptionType.Unsupported` and cannot be extracted. `RemoveEntries` cannot preserve such entries.
+Use `zip.SetPassword("your password", ZipEncryptionType.None)` to leave subsequently added entries unencrypted while retaining the password for extracting encrypted entries. Use `zip.SetPassword(null)` to clear the password. AES-encrypted entries are authenticated during extraction.
+
+Traditional PKZIP/ZipCrypto entries can also be extracted after setting the password, but ZipCrypto is supported for reading only: it cannot be selected for new entries or preserved by `RemoveEntries`. ZipCrypto is a weak legacy format and should only be used when compatibility with existing archives is required. Other unsupported encryption formats cannot be extracted.
 
 ## Extracting stored files
 For extracting a file, the zip directory shall be read first, by using the *ReadCentralDir()* method, and then the *ExtractFile()* method, like in the following minimal sample code:

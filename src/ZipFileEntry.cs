@@ -37,6 +37,7 @@ namespace System.IO.Compression
         /// <summary>Encryption type used for the file contents.</summary>
         public ZipEncryptionType EncryptionType { get; internal set; }
         internal ushort AesVendorVersion { get; set; }
+        internal byte ZipCryptoCheckByte { get; set; }
 
         /// <summary>Overriden method</summary>
         /// <returns>Filename in Zip</returns>
@@ -80,6 +81,8 @@ namespace System.IO.Compression
         {
             if (this.EncryptionType == ZipEncryptionType.Unsupported)
                 throw new NotSupportedException("Cannot write an entry with unsupported encryption.");
+            if (this.EncryptionType == ZipEncryptionType.ZipCrypto)
+                throw new NotSupportedException("ZipCrypto is supported for extraction only.");
 
             bool localHeaderZip64Sizes = localHeader &&
                 (this.LocalHeaderNeedsZip64Reservation || this.FileSize >= 0xFFFFFFFF || this.CompressedSize >= 0xFFFFFFFF);

@@ -507,10 +507,33 @@ namespace System.IO.Compression
                         zfe.FileOffset = this.getFileOffset(zfe.HeaderOffset);
                 }
 
-                if (isEncrypted && ((flags & 0x40) != 0 || zfe.EncryptionType == ZipEncryptionType.None || method != 99))
-                    zfe.EncryptionType = ZipEncryptionType.Unsupported;
+                if (isEncrypted)
+                {
+                    if ((flags & 0x40) != 0)
+                    {
+                        zfe.EncryptionType = ZipEncryptionType.Unsupported;
+                    }
+                    else if (method == 99)
+                    {
+                        if (zfe.EncryptionType == ZipEncryptionType.None)
+                            zfe.EncryptionType = ZipEncryptionType.Unsupported;
+                    }
+                    else if (zfe.EncryptionType == ZipEncryptionType.None &&
+                        (method == (ushort)Compression.Store || method == (ushort)Compression.Deflate) &&
+                        this.hasLocalEncryptionFlag(zfe.HeaderOffset))
+                    {
+                        zfe.EncryptionType = ZipEncryptionType.ZipCrypto;
+                        zfe.ZipCryptoCheckByte = (flags & 0x0008) != 0
+                            ? (byte)(modifyTime >> 8)
+                            : (byte)(crc32 >> 24);
+                    }
+                    else
+                    {
+                        zfe.EncryptionType = ZipEncryptionType.Unsupported;
+                    }
+                }
                 if (!isEncrypted && zfe.EncryptionType != ZipEncryptionType.None)
-                    throw new InvalidDataException("WinZip AES entry is missing the encryption flag.");
+                    throw new InvalidDataException("Encrypted ZIP entry is missing the encryption flag.");
 
                 CentralDirectoryFiles.Add(zfe);
                 pointer += 46 + filenameSize + extraSize + commentSize;
@@ -581,7 +604,7 @@ namespace System.IO.Compression
         public bool ExtractFile(ZipFileEntry zfe, string filename)
         {
             if (zfe.EncryptionType == ZipEncryptionType.Unsupported)
-                throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
+                throw new NotSupportedException("This encrypted ZIP entry uses an unsupported encryption format.");
 
             // Make sure the parent directory exist
             string path = Path.GetDirectoryName(filename);
@@ -654,7 +677,7 @@ namespace System.IO.Compression
                 throw new InvalidOperationException("Stream cannot be written");
 
             if (zfe.EncryptionType == ZipEncryptionType.Unsupported)
-                throw new NotSupportedException("This encrypted ZIP entry does not use a supported WinZip AES format.");
+                throw new NotSupportedException("This encrypted ZIP entry uses an unsupported encryption format.");
 
             // check signature
             byte[] signature = new byte[4];
@@ -678,7 +701,8 @@ namespace System.IO.Compression
             if (isEncrypted && this.PasswordBytes == null)
                 throw new InvalidOperationException("Set a password before extracting an encrypted entry.");
 
-            ZipEncrypt decryptStream = null;
+            Stream decryptStream = null;
+            ZipEncrypt aesDecryptStream = null;
             StagingStream verifiedOutput = null;
             try
             {
@@ -689,7 +713,15 @@ namespace System.IO.Compression
                     // Stage decrypted data so failed password/MAC/CRC checks never write partial output.
                     verifiedOutput = new StagingStream();
                     this.ZipFileStream.Seek(zfe.FileOffset, SeekOrigin.Begin);
-                    decryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize);
+                    if (zfe.EncryptionType == ZipEncryptionType.ZipCrypto)
+                    {
+                        decryptStream = new ZipCryptoDecryptStream(this.ZipFileStream, this.PasswordBytes, zfe.CompressedSize, zfe.ZipCryptoCheckByte);
+                    }
+                    else
+                    {
+                        aesDecryptStream = ZipEncrypt.CreateDecryptor(this.ZipFileStream, this.PasswordBytes, zfe.EncryptionType, zfe.CompressedSize);
+                        decryptStream = aesDecryptStream;
+                    }
                     inputStream = decryptStream;
                     outputStream = verifiedOutput;
                 }
@@ -738,8 +770,11 @@ namespace System.IO.Compression
                 if (decryptStream != null)
                 {
                     while (await decryptStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false) > 0) { }
-                    if (zfe.AesVendorVersion == 1 && (crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
-                        throw new InvalidDataException("WinZip AES CRC check failed.");
+                    if ((aesDecryptStream != null && zfe.AesVendorVersion == 1 || zfe.EncryptionType == ZipEncryptionType.ZipCrypto) &&
+                        (crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
+                        throw new InvalidDataException(zfe.EncryptionType == ZipEncryptionType.ZipCrypto
+                            ? "ZipCrypto entry CRC check failed."
+                            : "WinZip AES CRC check failed.");
                 }
                 else if ((crc32 ^ 0xFFFFFFFF) != zfe.Crc32)
                 {
@@ -803,8 +838,14 @@ namespace System.IO.Compression
                 throw new InvalidOperationException("RemoveEntries is allowed just over streams of type FileStream");
 
             foreach (ZipFileEntry entry in zip.CentralDirectoryFiles)
-                if (entry.EncryptionType == ZipEncryptionType.Unsupported && !zfes.Contains(entry))
+            {
+                if (zfes.Contains(entry))
+                    continue;
+                if (entry.EncryptionType == ZipEncryptionType.Unsupported)
                     throw new NotSupportedException("Cannot preserve entries with unsupported encryption while removing entries.");
+                if (entry.EncryptionType == ZipEncryptionType.ZipCrypto)
+                    throw new NotSupportedException("Cannot preserve ZipCrypto entries while removing entries; ZipCrypto is supported for extraction only.");
+            }
 
             // Just remove affected entries from the newly added files list
             zip.Files.RemoveAll(x => zfes.Contains(x));
@@ -935,6 +976,30 @@ namespace System.IO.Compression
             ushort extraSize = BitConverter.ToUInt16(buffer, 0);
 
             return 30 + filenameSize + extraSize + headerOffset;
+        }
+
+        private bool hasLocalEncryptionFlag(long headerOffset)
+        {
+            long lastPos = this.ZipFileStream.Position;
+            try
+            {
+                if (headerOffset < 0 || headerOffset > this.ZipFileStream.Length - 8)
+                    return false;
+
+                this.ZipFileStream.Position = headerOffset;
+                byte[] localHeader = new byte[8];
+                readExactly(this.ZipFileStream, localHeader);
+                return BitConverter.ToUInt32(localHeader, 0) == LocalFileHeaderSignature &&
+                    (BitConverter.ToUInt16(localHeader, 6) & 0x0001) != 0;
+            }
+            catch (EndOfStreamException)
+            {
+                return false;
+            }
+            finally
+            {
+                this.ZipFileStream.Position = lastPos;
+            }
         }
 
         private static FileStream createTemporaryStream()
