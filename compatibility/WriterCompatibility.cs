@@ -20,6 +20,7 @@ namespace ZipStorerInterop
                 (Compression: ZipStorer.Compression.Store, Encryption: ZipEncryptionType.None),
                 (Compression: ZipStorer.Compression.Deflate, Encryption: ZipEncryptionType.None),
                 (Compression: ZipStorer.Compression.Deflate, Encryption: ZipEncryptionType.Aes128),
+                (Compression: ZipStorer.Compression.Deflate, Encryption: ZipEncryptionType.Aes192),
                 (Compression: ZipStorer.Compression.Deflate, Encryption: ZipEncryptionType.Aes256)
             };
 
@@ -206,6 +207,8 @@ namespace ZipStorerInterop
         {
             if (encryption == ZipEncryptionType.Aes128)
                 return "AES-128";
+            if (encryption == ZipEncryptionType.Aes192)
+                return "AES-192";
             if (encryption == ZipEncryptionType.Aes256)
                 return "AES-256";
             return encryption.ToString();

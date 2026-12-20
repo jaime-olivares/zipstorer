@@ -179,7 +179,9 @@ namespace System.IO.Compression
                     byte encryptionType = buffer[pos + 8];
                     ushort compressionMethod = BitConverter.ToUInt16(buffer, pos + 9);
                     this.EncryptionType = (vendorVersion == 1 || vendorVersion == 2) &&
-                        (encryptionType == (byte)ZipEncryptionType.Aes128 || encryptionType == (byte)ZipEncryptionType.Aes256)
+                        (encryptionType == (byte)ZipEncryptionType.Aes128 ||
+                            encryptionType == (byte)ZipEncryptionType.Aes192 ||
+                            encryptionType == (byte)ZipEncryptionType.Aes256)
                         ? (ZipEncryptionType)encryptionType : ZipEncryptionType.Unsupported;
                     this.AesVendorVersion = vendorVersion;
                     this.Method = (ZipStorer.Compression)compressionMethod;

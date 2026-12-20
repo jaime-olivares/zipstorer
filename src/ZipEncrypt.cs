@@ -15,6 +15,8 @@ namespace System.IO.Compression
         None = 0,
         /// <summary>AES with a 128-bit key.</summary>
         Aes128 = 1,
+        /// <summary>AES with a 192-bit key.</summary>
+        Aes192 = 2,
         /// <summary>AES with a 256-bit key.</summary>
         Aes256 = 3,
         /// <summary>Traditional PKWARE ZipCrypto. Supported for extraction only.</summary>
@@ -26,6 +28,7 @@ namespace System.IO.Compression
     internal sealed class ZipEncrypt : Stream
     {
         private const int SaltLength128 = 8;
+        private const int SaltLength192 = 12;
         private const int SaltLength256 = 16;
         private const int PasswordVerifierLength = 2;
         private const int AuthenticationCodeLength = 10;
@@ -286,6 +289,7 @@ namespace System.IO.Compression
             switch (type)
             {
                 case ZipEncryptionType.Aes128: return 16;
+                case ZipEncryptionType.Aes192: return 24;
                 case ZipEncryptionType.Aes256: return 32;
                 default: throw new ArgumentOutOfRangeException(nameof(type));
             }
@@ -293,7 +297,13 @@ namespace System.IO.Compression
 
         private static int GetSaltLength(ZipEncryptionType type)
         {
-            return type == ZipEncryptionType.Aes128 ? SaltLength128 : SaltLength256;
+            switch (type)
+            {
+                case ZipEncryptionType.Aes128: return SaltLength128;
+                case ZipEncryptionType.Aes192: return SaltLength192;
+                case ZipEncryptionType.Aes256: return SaltLength256;
+                default: throw new ArgumentOutOfRangeException(nameof(type));
+            }
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, int offset, int count)

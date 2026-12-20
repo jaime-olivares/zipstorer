@@ -347,7 +347,7 @@ namespace ZipStorerTest
         {
             foreach (byte[] aesInfo in new[]
             {
-                new byte[] { 1, 0x99, 7, 0, 2, 0, (byte)'A', (byte)'E', 2, 0, 0 },
+                new byte[] { 1, 0x99, 7, 0, 2, 0, (byte)'A', (byte)'E', 4, 0, 0 },
                 new byte[] { 1, 0x99, 7, 0, 3, 0, (byte)'A', (byte)'E', 1, 0, 0 }
             })
             {
@@ -356,6 +356,21 @@ namespace ZipStorerTest
                 Assert.AreEqual(ZipEncryptionType.Unsupported, entry.EncryptionType);
                 Assert.ThrowsException<NotSupportedException>(() => entry.CreateExtraInfo(false));
             }
+        }
+
+        [TestMethod]
+        public void Aes192Metadata_Test()
+        {
+            byte[] aesInfo = { 1, 0x99, 7, 0, 2, 0, (byte)'A', (byte)'E', 2, 8, 0 };
+            var entry = new ZipFileEntry();
+            entry.CreationTime = this.baseDate;
+            entry.ModifyTime = this.baseDate;
+            entry.AccessTime = this.baseDate;
+            entry.ReadExtraInfo(aesInfo, 0, aesInfo.Length);
+
+            Assert.AreEqual(ZipEncryptionType.Aes192, entry.EncryptionType);
+            Assert.AreEqual(ZipStorer.Compression.Deflate, entry.Method);
+            Assert.IsNotNull(entry.CreateExtraInfo(false));
         }
 
         [TestMethod]

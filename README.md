@@ -21,7 +21,7 @@ ZipStorer has the following advantages:
 * Async methods for storing and extracting files 
 * Support for Zip64 (file sizes > 4GB) 
 * Support for UTF8 and CP 437 Encodings
-* WinZip AES encryption (128 and 256)
+* WinZip AES encryption (128, 192, and 256)
 * Trimming and Native AOT compatibility
 * Available as a [nuget package](https://www.nuget.org/packages/ZipStorer/)
 
@@ -73,13 +73,13 @@ The first method allows adding an existing file to the storage. The first argume
 Finally, it is required to close the storage with the *Close()* method. This will save the central directory information too. Alternatively, the *Dispose()* method can be used.
 
 ## ZIP encryption
-New entries are encrypted with WinZip AES-256 when a password is set with `SetPassword("your password")`. To use AES-128 instead, pass the encryption type explicitly to `SetPassword` before adding the entries:
+New entries are encrypted with WinZip AES-256 when a password is set with `SetPassword("your password")`. To select AES-128 or AES-192, pass the desired encryption type explicitly to `SetPassword` before adding the entries:
 
 ````csharp
-zip.SetPassword("your password", ZipEncryptionType.Aes128);
+zip.SetPassword("your password", ZipEncryptionType.Aes128); // or Aes192 / Aes256
 ````
 
-Passing `ZipEncryptionType.Aes256` explicitly is also supported. The password and type affect entries added after the call. For extraction, set the password before extracting an encrypted entry; ZipStorer detects the entry's encryption format from its ZIP metadata, so the encryption type does not need to be specified.
+The password and type affect entries added after the call. For extraction, set the password before extracting an encrypted entry; ZipStorer detects the entry's encryption format from its ZIP metadata, so the encryption type does not need to be specified.
 
 ````csharp
 using (ZipStorer zip = ZipStorer.Create(filename))
@@ -172,3 +172,12 @@ For stream-based `Create` and `Open`, `leaveOpen: true` keeps the supplied strea
 Traditionally, the ZIP format supported DOS encoding system (a.k.a. IBM Code Page 437) for filenames in header records, which is a serious limitation for using non-occidental and even some occidental characters. Since 2007, the ZIP format specification was improved to support Unicode's UTF-8 encoding system.
 
 ZipStorer class detects UTF-8 encoding by reading the proper flag in each file's header information. For enforcing filenames to be encoded with UTF-8 system, set the *EncodeUTF8* member of ZipStorer class to true. All new filenames added will be encoded with UTF8. Notice this doesn't affect stored file contents at all. Also be aware that Windows Explorer's embedded Zip format facility does not recognize well the UTF-8 encoding system, as WinZip or WinRAR do.
+
+## Compatibility benchmarking
+
+The compatibility console app checks ZIP interoperability against [SharpCompress](https://github.com/adamhathcock/sharpcompress) with its sample files in both directions: 
+
+- ZipStorer reads SharpCompress sample archives (as much as possible)
+- SharpCompress reads archives written by ZipStorer. 
+
+See the [latest compatibility results](compatibility/TestResults.md).

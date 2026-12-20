@@ -218,11 +218,12 @@ namespace System.IO.Compression
         /// Encrypted entries are decrypted using the type recorded in their ZIP metadata.
         /// </summary>
         /// <param name="password">Password, or null to disable encryption.</param>
-        /// <param name="type">No encryption, AES-128, or AES-256.</param>
+        /// <param name="type">No encryption, AES-128, AES-192, or AES-256.</param>
         public void SetPassword(string password, ZipEncryptionType type)
         {
             if (type != ZipEncryptionType.None &&
                 type != ZipEncryptionType.Aes128 &&
+                type != ZipEncryptionType.Aes192 &&
                 type != ZipEncryptionType.Aes256)
                 throw new ArgumentOutOfRangeException(nameof(type));
 

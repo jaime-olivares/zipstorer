@@ -22,7 +22,7 @@ Encrypted entries are tried with the public SharpCompress fixture passwords (`te
 | Zip.bzip2.pkware.zip | 🔴 | 0/3 | Unsupported compression method 12 (BZIP2) | 3 |
 | Zip.bzip2.zip | 🔴 | 0/3 | Unsupported compression method 12 (BZIP2) | 3 |
 | Zip.deflate.aes128.datadescriptor.zip | ✅ | 3/3 | — | — |
-| Zip.deflate.aes192.datadescriptor.zip | 🔴 | 0/3 | NotSupportedException: This encrypted ZIP entry uses an unsupported encryption format. | 3 |
+| Zip.deflate.aes192.datadescriptor.zip | ✅ | 3/3 | — | — |
 | Zip.deflate.aes256.datadescriptor.zip | ✅ | 3/3 | — | — |
 | Zip.deflate.dd-.zip | ✅ | 3/3 | — | — |
 | Zip.deflate.dd.zip | ✅ | 3/3 | — | — |
@@ -68,7 +68,7 @@ Encrypted entries are tried with the public SharpCompress fixture passwords (`te
 | Zip.zstd.WinzipAES.mixed.zip | 🔴 | 0/4 | Unsupported compression method 93 (Zstandard) | 4 |
 | zipcrypto.zip | ✅ | 8/8 | — | — |
 
-Summary: 61 archives opened, 0 failed to open. Within archives whose directory was read: 134/209 files read successfully, 75 failed.
+Summary: 61 archives opened, 0 failed to open. Within archives whose directory was read: 137/209 files read successfully, 72 failed.
 
 ## Reverse interoperability: SharpCompress reads ZipStorer archives
 
@@ -79,7 +79,8 @@ Each archive is written by ZipStorer, then extracted by SharpCompress and compar
 | Store | ✅ | 3/3 | All payloads matched. |
 | Deflate | ✅ | 3/3 | All payloads matched. |
 | Deflate + AES-128 | ✅ | 3/3 | All payloads matched. |
+| Deflate + AES-192 | ✅ | 3/3 | All payloads matched. |
 | Deflate + AES-256 | ✅ | 3/3 | All payloads matched. |
 | Store + ZIP64 (65,535 entries) | ✅ | 65535/65535 | ZIP64 end records and all payloads verified. |
 
-Summary: 5 writer scenarios passed, 0 failed.
+Summary: 6 writer scenarios passed, 0 failed.
